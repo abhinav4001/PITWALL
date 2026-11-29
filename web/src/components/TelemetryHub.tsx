@@ -722,7 +722,7 @@ export function TelemetryHub() {
               </span>
             </div>
 
-            <div className="overflow-x-auto max-h-[680px]">
+            <div data-lenis-prevent className="overflow-auto overscroll-contain max-h-[680px]">
               <table className="w-full text-left border-collapse">
                 <thead className="sticky top-0 bg-[#0e0f14] border-b border-[#2a2d36] text-[10px] font-medium uppercase tracking-[0.14em] text-[#b6c1c8]">
                   <tr>
