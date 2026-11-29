@@ -116,7 +116,9 @@ function formatAudioSeconds(sec: number): string {
 
 function RadioClipCard({
   clip,
+  isActive,
   isPlaying,
+  isLoading,
   currentTime,
   duration,
   playbackRate,
@@ -126,7 +128,9 @@ function RadioClipCard({
   onCycleRate,
 }: {
   clip: CommsRadioClip
+  isActive: boolean
   isPlaying: boolean
+  isLoading: boolean
   currentTime: number
   duration: number
   playbackRate: number
@@ -138,6 +142,14 @@ function RadioClipCard({
   const [imgFailed, setImgFailed] = useState(false)
   const color = teamColour(clip.team_colour)
   const pct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0
+  const canSeek = isActive && duration > 0
+  const statusLabel = isLoading
+    ? 'LOADING'
+    : isPlaying
+      ? 'PLAYING'
+      : isActive && currentTime > 0
+        ? 'PAUSED'
+        : null
 
   return (
     <div className="border border-[#2a2d36] bg-[#1b1d24]/70 p-3.5 flex flex-col gap-3">
@@ -183,19 +195,42 @@ function RadioClipCard({
       </div>
 
       {/* Audio Player Controls */}
-      {!clip.recording_url || hasError ? (
+      {!clip.recording_url ? (
         <div className="flex items-center justify-between text-xs text-[rgb(255_255_255/0.45)] bg-[#0e0f14] px-3 py-2 border border-[#2a2d36]">
           <span>Audio recording unavailable</span>
+        </div>
+      ) : hasError ? (
+        <div className="flex items-center justify-between gap-2 text-xs text-[rgb(255_255_255/0.6)] bg-[#0e0f14] px-3 py-2 border border-[#2a2d36]">
+          <span>Audio clip unavailable</span>
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            className="text-[11px] uppercase tracking-[0.08em] text-[#02d2e3] hover:text-white cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
         </div>
       ) : (
         <div className="flex items-center gap-2.5 bg-[#0e0f14] px-2.5 py-2 border border-[#2a2d36]">
           <button
             type="button"
             onClick={onTogglePlay}
-            aria-label={isPlaying ? `Pause ${clip.code} radio` : `Play ${clip.code} radio`}
+            aria-busy={isLoading}
+            aria-label={
+              isLoading
+                ? `Loading ${clip.code} radio`
+                : isPlaying
+                  ? `Pause ${clip.code} radio`
+                  : `Play ${clip.code} radio`
+            }
             className="w-7 h-7 bg-[#02d2e3] text-[#090a0b] flex items-center justify-center shrink-0 cursor-pointer hover:brightness-110 active:scale-95 transition-transform"
           >
-            {isPlaying ? (
+            {isLoading ? (
+              <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 animate-spin" fill="none">
+                <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.5" strokeOpacity="0.25" />
+                <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2.5" strokeLinecap="square" />
+              </svg>
+            ) : isPlaying ? (
               <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="currentColor">
                 <rect x="6" y="5" width="4" height="14" rx="1" />
                 <rect x="14" y="5" width="4" height="14" rx="1" />
@@ -223,16 +258,27 @@ function RadioClipCard({
           <input
             type="range"
             min={0}
-            max={duration > 0 ? duration : 100}
+            max={canSeek ? duration : 100}
             step={0.1}
-            value={duration > 0 ? currentTime : 0}
+            value={canSeek ? currentTime : 0}
+            disabled={!canSeek}
             onChange={(e) => onSeek(Number(e.target.value))}
             aria-label="Audio progress"
-            className="flex-1 h-1.5 accent-[#02d2e3] cursor-pointer"
+            className={`flex-1 h-1.5 accent-[#02d2e3] ${canSeek ? 'cursor-pointer' : 'cursor-default opacity-60'}`}
             style={{
               background: `linear-gradient(to right, #02d2e3 ${pct}%, #2a2d36 ${pct}%)`,
             }}
           />
+
+          {statusLabel && (
+            <span
+              className={`text-[10px] uppercase tracking-[0.08em] shrink-0 ${
+                isLoading || isPlaying ? 'text-[#02d2e3]' : 'text-[#b6c1c8]'
+              }`}
+            >
+              {statusLabel}
+            </span>
+          )}
 
           <span className="text-[11px] text-[#b6c1c8] tabular-nums shrink-0">
             {formatAudioSeconds(currentTime)} / {formatAudioSeconds(duration)}
@@ -270,12 +316,32 @@ export function CommsHub() {
 
   // Single active audio playback state
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const activeClipIdRef = useRef<string | null>(null)
+  const playRequestIdRef = useRef(0)
+  const playbackRateRef = useRef(1)
   const [activeClipId, setActiveClipId] = useState<string | null>(null)
   const [isPlaying, setIsPlaying] = useState(false)
+  const [isLoadingAudio, setIsLoadingAudio] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [playbackRate, setPlaybackRate] = useState<number>(1)
   const [failedClipIds, setFailedClipIds] = useState<Record<string, boolean>>({})
+
+  const stopAudio = useCallback(() => {
+    playRequestIdRef.current += 1
+    activeClipIdRef.current = null
+    const audio = audioRef.current
+    if (audio) {
+      audio.pause()
+      audio.removeAttribute('src')
+      audio.load()
+    }
+    setActiveClipId(null)
+    setIsPlaying(false)
+    setIsLoadingAudio(false)
+    setCurrentTime(0)
+    setDuration(0)
+  }, [])
 
   const loadWeekends = useCallback(async (targetYear: number) => {
     setLoading(true)
@@ -312,11 +378,8 @@ export function CommsHub() {
     const run = async () => {
       setLoading(true)
       setError(null)
-      if (audioRef.current) {
-        audioRef.current.pause()
-      }
-      setActiveClipId(null)
-      setIsPlaying(false)
+      stopAudio()
+      setFailedClipIds({})
       const res = await api.telemetrySessionComms(selectedSessionKey)
       if (cancelled) return
       if (isUnavailable(res)) {
@@ -331,13 +394,13 @@ export function CommsHub() {
     return () => {
       cancelled = true
     }
-  }, [selectedSessionKey])
+  }, [selectedSessionKey, stopAudio])
 
   useEffect(() => {
     return () => {
-      audioRef.current?.pause()
+      stopAudio()
     }
-  }, [])
+  }, [stopAudio])
 
   const activeWeekend = useMemo(
     () => weekends.find((w) => w.meeting_key === selectedMeetingKey) ?? weekends[0] ?? null,
@@ -349,46 +412,100 @@ export function CommsHub() {
     const audio = audioRef.current
     if (!audio) return
 
-    if (activeClipId === clip.id) {
+    const clearClipError = () => {
+      setFailedClipIds((prev) => {
+        if (!prev[clip.id]) return prev
+        const next = { ...prev }
+        delete next[clip.id]
+        return next
+      })
+    }
+
+    const startPlayback = (reqId: number) => {
+      const playPromise = audio.play()
+      if (playPromise !== undefined) {
+        playPromise
+          .then(() => {
+            if (playRequestIdRef.current !== reqId) return
+            audio.playbackRate = playbackRateRef.current
+            setIsLoadingAudio(false)
+            setIsPlaying(true)
+          })
+          .catch((err: unknown) => {
+            if (playRequestIdRef.current !== reqId) return
+            // Switching clips, pausing, or navigating away aborts the in-flight play() promise.
+            if (err instanceof DOMException && err.name === 'AbortError') {
+              setIsLoadingAudio(false)
+              setIsPlaying(false)
+              return
+            }
+            setIsLoadingAudio(false)
+            setIsPlaying(false)
+            setFailedClipIds((prev) => ({ ...prev, [clip.id]: true }))
+          })
+      }
+    }
+
+    if (activeClipId === clip.id && !failedClipIds[clip.id]) {
+      if (isLoadingAudio) {
+        playRequestIdRef.current += 1
+        audio.pause()
+        setIsLoadingAudio(false)
+        setIsPlaying(false)
+        return
+      }
       if (isPlaying) {
         audio.pause()
-        setIsPlaying(false)
-      } else {
-        audio.play().catch(() => {
-          setFailedClipIds((prev) => ({ ...prev, [clip.id]: true }))
-          setIsPlaying(false)
-        })
-        setIsPlaying(true)
+        return
       }
+      if (audio.ended) {
+        audio.currentTime = 0
+        setCurrentTime(0)
+      }
+      playRequestIdRef.current += 1
+      const reqId = playRequestIdRef.current
+      clearClipError()
+      setIsLoadingAudio(true)
+      audio.defaultPlaybackRate = playbackRateRef.current
+      audio.playbackRate = playbackRateRef.current
+      startPlayback(reqId)
       return
     }
 
-    // Enforce single active playback
-    audio.pause()
-    audio.src = clip.recording_url
-    audio.playbackRate = playbackRate
+    // Enforce single active playback when switching or retrying
+    playRequestIdRef.current += 1
+    const reqId = playRequestIdRef.current
+    clearClipError()
+    activeClipIdRef.current = clip.id
     setActiveClipId(clip.id)
+    setIsPlaying(false)
+    setIsLoadingAudio(true)
     setCurrentTime(0)
     setDuration(0)
-    audio
-      .play()
-      .then(() => setIsPlaying(true))
-      .catch(() => {
-        setFailedClipIds((prev) => ({ ...prev, [clip.id]: true }))
-        setIsPlaying(false)
-      })
+
+    audio.pause()
+    audio.src = clip.recording_url
+    audio.defaultPlaybackRate = playbackRateRef.current
+    audio.playbackRate = playbackRateRef.current
+    audio.load()
+    startPlayback(reqId)
   }
 
   const handleSeek = (clipId: string, time: number) => {
     if (activeClipId !== clipId || !audioRef.current) return
-    audioRef.current.currentTime = time
-    setCurrentTime(time)
+    const maxDur = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0
+    if (maxDur <= 0) return
+    const clamped = Math.max(0, Math.min(time, maxDur))
+    audioRef.current.currentTime = clamped
+    setCurrentTime(clamped)
   }
 
   const handleCycleRate = () => {
     const next = playbackRate === 1 ? 1.25 : playbackRate === 1.25 ? 1.5 : 1
+    playbackRateRef.current = next
     setPlaybackRate(next)
     if (audioRef.current) {
+      audioRef.current.defaultPlaybackRate = next
       audioRef.current.playbackRate = next
     }
   }
@@ -428,17 +545,55 @@ export function CommsHub() {
       {/* Shared hidden audio element enforcing single active playback */}
       <audio
         ref={audioRef}
-        onTimeUpdate={() => {
-          if (audioRef.current) setCurrentTime(audioRef.current.currentTime)
+        preload="none"
+        onLoadStart={() => {
+          if (activeClipIdRef.current) setIsLoadingAudio(true)
         }}
         onLoadedMetadata={() => {
-          if (audioRef.current) setDuration(audioRef.current.duration || 0)
+          const audio = audioRef.current
+          if (!audio) return
+          const d = Number.isFinite(audio.duration) ? audio.duration : 0
+          setDuration(d)
+          audio.playbackRate = playbackRateRef.current
         }}
-        onEnded={() => setIsPlaying(false)}
-        onError={() => {
-          if (activeClipId) {
-            setFailedClipIds((prev) => ({ ...prev, [activeClipId]: true }))
+        onDurationChange={() => {
+          const audio = audioRef.current
+          if (!audio) return
+          const d = Number.isFinite(audio.duration) ? audio.duration : 0
+          setDuration(d)
+        }}
+        onCanPlay={() => setIsLoadingAudio(false)}
+        onWaiting={() => {
+          if (activeClipIdRef.current) setIsLoadingAudio(true)
+        }}
+        onPlaying={() => {
+          setIsLoadingAudio(false)
+          setIsPlaying(true)
+        }}
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => {
+          setIsPlaying(false)
+          setIsLoadingAudio(false)
+        }}
+        onTimeUpdate={() => {
+          if (audioRef.current) {
+            setCurrentTime(audioRef.current.currentTime || 0)
           }
+        }}
+        onEnded={() => {
+          setIsPlaying(false)
+          setIsLoadingAudio(false)
+          setCurrentTime(0)
+          if (audioRef.current) {
+            audioRef.current.currentTime = 0
+          }
+        }}
+        onError={() => {
+          const audio = audioRef.current
+          const clipId = activeClipIdRef.current
+          if (!audio?.getAttribute('src') || !clipId) return
+          setFailedClipIds((prev) => ({ ...prev, [clipId]: true }))
+          setIsLoadingAudio(false)
           setIsPlaying(false)
         }}
       />
@@ -591,12 +746,17 @@ export function CommsHub() {
                   description="F1 did not publish team radio for this session or filter selection."
                 />
               ) : (
-                <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
+                <div
+                  data-lenis-prevent
+                  className="space-y-2.5 max-h-[600px] overflow-y-auto overscroll-contain pr-1"
+                >
                   {filteredRadio.map((clip) => (
                     <RadioClipCard
                       key={clip.id}
                       clip={clip}
+                      isActive={activeClipId === clip.id}
                       isPlaying={activeClipId === clip.id && isPlaying}
+                      isLoading={activeClipId === clip.id && isLoadingAudio}
                       currentTime={activeClipId === clip.id ? currentTime : 0}
                       duration={activeClipId === clip.id ? duration : 0}
                       playbackRate={playbackRate}
@@ -634,7 +794,10 @@ export function CommsHub() {
                   description="No messages match the selected category for this session."
                 />
               ) : (
-                <div className="divide-y divide-[#2a2d36] max-h-[600px] overflow-y-auto pr-1">
+                <div
+                  data-lenis-prevent
+                  className="divide-y divide-[#2a2d36] max-h-[600px] overflow-y-auto overscroll-contain pr-1"
+                >
                   {filteredRc.map((item) => {
                     const badge = eventBadge(item)
                     return (

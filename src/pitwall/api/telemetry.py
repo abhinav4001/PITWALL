@@ -613,6 +613,7 @@ async def session_comms(session_key: int) -> dict[str, Any]:
         dn = row.get("driver_number")
         num = int(dn) if dn is not None else None
         meta = driver_map.get(num, {}) if num is not None else {}
+        recording_url = (row.get("recording_url") or "").strip() or None
         radio_out.append(
             {
                 "id": f"{session_key}-{idx}-{num or 0}",
@@ -623,7 +624,7 @@ async def session_comms(session_key: int) -> dict[str, Any]:
                 "team_name": meta.get("team_name") or "",
                 "team_colour": meta.get("team_colour") or "71717a",
                 "headshot_url": meta.get("headshot_url"),
-                "recording_url": row.get("recording_url"),
+                "recording_url": recording_url,
             }
         )
     radio_out.sort(key=lambda r: str(r.get("date") or ""))
