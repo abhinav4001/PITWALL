@@ -6,9 +6,14 @@ A Formula 1 race strategy, telemetry, and championship companion built on real s
 
 ## Screenshots
 
-| Home & Next Race | Telemetry & Tyre Strategy | Championship Hub |
-|---|---|---|
-| ![Home](home.png) | ![Telemetry](telemetry.png) | ![Championship](championship.png) |
+### Home & Next Race
+![Home & Next Race](home.png)
+
+### Telemetry & Tyre Strategy
+![Telemetry & Tyre Strategy](telemetry.png)
+
+### Championship Hub
+![Championship Hub](championship.png)
 
 ## What it does
 
