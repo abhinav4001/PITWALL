@@ -1,0 +1,671 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  api,
+  isUnavailable,
+  teamColour,
+  type CommsRaceControlItem,
+  type CommsRadioClip,
+  type SessionCommsResponse,
+  type TelemetryWeekend,
+} from '../lib/api'
+import { BracketPanel } from './ui/BracketPanel'
+import { Badge, EmptyState, ErrorState, Skeleton, TabBar } from './ui/Primitives'
+
+type RcFilter = 'all' | 'flags_sc' | 'investigations' | 'track_limits'
+
+const FLAG_BANNER_STYLE: Record<
+  string,
+  { label: string; bg: string; border: string; text: string }
+> = {
+  GREEN: {
+    label: 'GREEN FLAG',
+    bg: 'bg-emerald-500/10',
+    border: 'border-emerald-500/35',
+    text: 'text-emerald-400 light:text-emerald-700',
+  },
+  YELLOW: {
+    label: 'YELLOW FLAG',
+    bg: 'bg-amber-500/12',
+    border: 'border-amber-500/40',
+    text: 'text-amber-300 light:text-amber-800',
+  },
+  DOUBLE_YELLOW: {
+    label: 'DOUBLE YELLOW',
+    bg: 'bg-amber-500/18',
+    border: 'border-amber-500/50',
+    text: 'text-amber-300 light:text-amber-800',
+  },
+  VSC: {
+    label: 'VIRTUAL SAFETY CAR',
+    bg: 'bg-orange-500/15',
+    border: 'border-orange-500/45',
+    text: 'text-orange-300 light:text-orange-800',
+  },
+  SAFETY_CAR: {
+    label: 'SAFETY CAR',
+    bg: 'bg-amber-500/20',
+    border: 'border-amber-500/60',
+    text: 'text-amber-200 light:text-amber-900',
+  },
+  RED: {
+    label: 'RED FLAG',
+    bg: 'bg-red-600/20',
+    border: 'border-red-500/60',
+    text: 'text-red-300 light:text-red-800',
+  },
+  CHECKERED: {
+    label: 'CHECKERED FLAG',
+    bg: 'bg-[var(--pw-surface-2)]',
+    border: 'border-[var(--pw-border-strong)]',
+    text: 'text-[var(--pw-text-strong)]',
+  },
+}
+
+function eventBadge(item: CommsRaceControlItem): { label: string; className: string } {
+  switch (item.event_type) {
+    case 'GREEN':
+      return { label: 'GREEN', className: 'bg-emerald-500/15 text-emerald-400 light:text-emerald-700 border-emerald-500/30' }
+    case 'YELLOW':
+      return {
+        label: item.sector ? `YELLOW S${item.sector}` : 'YELLOW',
+        className: 'bg-amber-500/15 text-amber-300 light:text-amber-800 border-amber-500/35',
+      }
+    case 'DOUBLE_YELLOW':
+      return {
+        label: item.sector ? `2x YELLOW S${item.sector}` : '2x YELLOW',
+        className: 'bg-amber-500/25 text-amber-200 light:text-amber-900 border-amber-500/50',
+      }
+    case 'RED':
+      return { label: 'RED FLAG', className: 'bg-red-600/20 text-red-300 light:text-red-800 border-red-500/45' }
+    case 'SAFETY_CAR':
+      return { label: 'SAFETY CAR', className: 'bg-amber-500/20 text-amber-300 light:text-amber-800 border-amber-500/45' }
+    case 'VSC':
+      return { label: 'VSC', className: 'bg-orange-500/20 text-orange-300 light:text-orange-800 border-orange-500/45' }
+    case 'BLUE':
+      return { label: 'BLUE FLAG', className: 'bg-sky-500/15 text-sky-300 light:text-sky-800 border-sky-500/35' }
+    case 'CHECKERED':
+      return { label: 'CHECKERED', className: 'bg-slate-500/20 text-[var(--pw-text-strong)] border-[var(--pw-border-strong)]' }
+    case 'PENALTY':
+      return { label: 'PENALTY / B&W', className: 'bg-red-500/15 text-red-300 light:text-red-800 border-red-500/35' }
+    case 'INVESTIGATION':
+      return { label: 'STEWARDS', className: 'bg-purple-500/15 text-purple-300 light:text-purple-800 border-purple-500/35' }
+    case 'TRACK_LIMITS':
+      return { label: 'TRACK LIMITS', className: 'bg-zinc-500/15 text-[var(--pw-text-muted)] border-[var(--pw-border)]' }
+    default:
+      return { label: 'INFO', className: 'bg-[var(--pw-surface-2)] text-[var(--pw-text-muted)] border-[var(--pw-border)]' }
+  }
+}
+
+function formatLocalTime(iso: string | null): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (!Number.isFinite(d.getTime())) return '—'
+  return new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(d)
+}
+
+function formatAudioSeconds(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00'
+  const m = Math.floor(sec / 60)
+  const s = Math.floor(sec % 60)
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
+function RadioClipCard({
+  clip,
+  isPlaying,
+  currentTime,
+  duration,
+  playbackRate,
+  hasError,
+  onTogglePlay,
+  onSeek,
+  onCycleRate,
+}: {
+  clip: CommsRadioClip
+  isPlaying: boolean
+  currentTime: number
+  duration: number
+  playbackRate: number
+  hasError: boolean
+  onTogglePlay: () => void
+  onSeek: (time: number) => void
+  onCycleRate: () => void
+}) {
+  const [imgFailed, setImgFailed] = useState(false)
+  const color = teamColour(clip.team_colour)
+  const pct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0
+
+  return (
+    <div className="border border-[#2a2d36] bg-[#1b1d24]/70 p-3.5 flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className="w-1 h-8 shrink-0"
+            style={{ backgroundColor: color }}
+            aria-hidden="true"
+          />
+          {clip.headshot_url && !imgFailed ? (
+            <img
+              src={clip.headshot_url}
+              alt={clip.code}
+              onError={() => setImgFailed(true)}
+              className="w-8 h-8 object-cover bg-[#0e0f14] border border-[#2a2d36] shrink-0"
+            />
+          ) : (
+            <span
+              className="w-8 h-8 flex items-center justify-center text-[11px] font-bold bg-[#0e0f14] border border-[#2a2d36] text-white shrink-0"
+            >
+              {clip.code}
+            </span>
+          )}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-white">
+                {clip.code}
+              </span>
+              <span className="text-xs text-[#b6c1c8] truncate">
+                {clip.full_name}
+              </span>
+            </div>
+            <p className="text-[11px] uppercase tracking-[0.06em] text-[rgb(255_255_255/0.45)] truncate">
+              {clip.team_name || 'Pit Wall Radio'}
+            </p>
+          </div>
+        </div>
+
+        <span className="text-[11px] text-[#b6c1c8] tabular-nums shrink-0">
+          {formatLocalTime(clip.date)}
+        </span>
+      </div>
+
+      {/* Audio Player Controls */}
+      {!clip.recording_url || hasError ? (
+        <div className="flex items-center justify-between text-xs text-[rgb(255_255_255/0.45)] bg-[#0e0f14] px-3 py-2 border border-[#2a2d36]">
+          <span>Audio recording unavailable</span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2.5 bg-[#0e0f14] px-2.5 py-2 border border-[#2a2d36]">
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            aria-label={isPlaying ? `Pause ${clip.code} radio` : `Play ${clip.code} radio`}
+            className="w-7 h-7 bg-[#02d2e3] text-[#090a0b] flex items-center justify-center shrink-0 cursor-pointer hover:brightness-110 active:scale-95 transition-transform"
+          >
+            {isPlaying ? (
+              <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="currentColor">
+                <rect x="6" y="5" width="4" height="14" rx="1" />
+                <rect x="14" y="5" width="4" height="14" rx="1" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 ml-0.5" fill="currentColor">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+            )}
+          </button>
+
+          {/* Waveform Bars */}
+          <div className="hidden sm:flex items-end gap-0.5 h-4 shrink-0" aria-hidden="true">
+            {[40, 85, 55, 95, 65, 80, 45].map((h, idx) => (
+              <span
+                key={idx}
+                className={`w-0.5 transition-all ${
+                  isPlaying ? 'bg-[#02d2e3] animate-pulse' : 'bg-[#2a2d36]'
+                }`}
+                style={{ height: `${isPlaying ? h : Math.max(25, h * 0.6)}%` }}
+              />
+            ))}
+          </div>
+
+          <input
+            type="range"
+            min={0}
+            max={duration > 0 ? duration : 100}
+            step={0.1}
+            value={duration > 0 ? currentTime : 0}
+            onChange={(e) => onSeek(Number(e.target.value))}
+            aria-label="Audio progress"
+            className="flex-1 h-1.5 accent-[#02d2e3] cursor-pointer"
+            style={{
+              background: `linear-gradient(to right, #02d2e3 ${pct}%, #2a2d36 ${pct}%)`,
+            }}
+          />
+
+          <span className="text-[11px] text-[#b6c1c8] tabular-nums shrink-0">
+            {formatAudioSeconds(currentTime)} / {formatAudioSeconds(duration)}
+          </span>
+
+          <button
+            type="button"
+            onClick={onCycleRate}
+            title="Cycle playback speed"
+            className="px-1.5 py-0.5 border border-[#2a2d36] bg-[#1b1d24] text-[10px] font-medium text-white cursor-pointer hover:border-[#02d2e3] tabular-nums shrink-0"
+          >
+            {playbackRate}x
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function CommsHub() {
+  const [year, setYear] = useState<number>(2026)
+  const [years, setYears] = useState<number[]>([2026, 2025, 2024, 2023])
+  const [weekends, setWeekends] = useState<TelemetryWeekend[]>([])
+  const [selectedMeetingKey, setSelectedMeetingKey] = useState<number | null>(null)
+  const [selectedSessionKey, setSelectedSessionKey] = useState<number | null>(null)
+
+  const [comms, setComms] = useState<SessionCommsResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const [driverFilter, setDriverFilter] = useState<string>('all')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc')
+  const [rcFilter, setRcFilter] = useState<RcFilter>('all')
+
+  // Single active audio playback state
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const [activeClipId, setActiveClipId] = useState<string | null>(null)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [playbackRate, setPlaybackRate] = useState<number>(1)
+  const [failedClipIds, setFailedClipIds] = useState<Record<string, boolean>>({})
+
+  const loadWeekends = useCallback(async (targetYear: number) => {
+    setLoading(true)
+    setError(null)
+    const res = await api.telemetryWeekends(targetYear)
+    if (isUnavailable(res)) {
+      setError(res.reason)
+      setLoading(false)
+      return
+    }
+    setYears(res.years)
+    setWeekends(res.weekends)
+    if (res.weekends.length > 0) {
+      const firstWeekend = res.weekends[0]
+      setSelectedMeetingKey(firstWeekend.meeting_key)
+      const raceSess =
+        firstWeekend.sessions.find((s) => s.session_type.toLowerCase() === 'race') ??
+        firstWeekend.sessions[firstWeekend.sessions.length - 1]
+      setSelectedSessionKey(raceSess ? raceSess.session_key : null)
+    } else {
+      setSelectedMeetingKey(null)
+      setSelectedSessionKey(null)
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadWeekends(year)
+  }, [year, loadWeekends])
+
+  useEffect(() => {
+    if (!selectedSessionKey) return
+    let cancelled = false
+    const run = async () => {
+      setLoading(true)
+      setError(null)
+      if (audioRef.current) {
+        audioRef.current.pause()
+      }
+      setActiveClipId(null)
+      setIsPlaying(false)
+      const res = await api.telemetrySessionComms(selectedSessionKey)
+      if (cancelled) return
+      if (isUnavailable(res)) {
+        setError(res.reason)
+        setLoading(false)
+        return
+      }
+      setComms(res)
+      setLoading(false)
+    }
+    run()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedSessionKey])
+
+  useEffect(() => {
+    return () => {
+      audioRef.current?.pause()
+    }
+  }, [])
+
+  const activeWeekend = useMemo(
+    () => weekends.find((w) => w.meeting_key === selectedMeetingKey) ?? weekends[0] ?? null,
+    [weekends, selectedMeetingKey],
+  )
+
+  const handleTogglePlay = (clip: CommsRadioClip) => {
+    if (!clip.recording_url) return
+    const audio = audioRef.current
+    if (!audio) return
+
+    if (activeClipId === clip.id) {
+      if (isPlaying) {
+        audio.pause()
+        setIsPlaying(false)
+      } else {
+        audio.play().catch(() => {
+          setFailedClipIds((prev) => ({ ...prev, [clip.id]: true }))
+          setIsPlaying(false)
+        })
+        setIsPlaying(true)
+      }
+      return
+    }
+
+    // Enforce single active playback
+    audio.pause()
+    audio.src = clip.recording_url
+    audio.playbackRate = playbackRate
+    setActiveClipId(clip.id)
+    setCurrentTime(0)
+    setDuration(0)
+    audio
+      .play()
+      .then(() => setIsPlaying(true))
+      .catch(() => {
+        setFailedClipIds((prev) => ({ ...prev, [clip.id]: true }))
+        setIsPlaying(false)
+      })
+  }
+
+  const handleSeek = (clipId: string, time: number) => {
+    if (activeClipId !== clipId || !audioRef.current) return
+    audioRef.current.currentTime = time
+    setCurrentTime(time)
+  }
+
+  const handleCycleRate = () => {
+    const next = playbackRate === 1 ? 1.25 : playbackRate === 1.25 ? 1.5 : 1
+    setPlaybackRate(next)
+    if (audioRef.current) {
+      audioRef.current.playbackRate = next
+    }
+  }
+
+  const filteredRadio = useMemo(() => {
+    if (!comms) return []
+    const q = searchQuery.trim().toLowerCase()
+    const list = comms.radio.filter((r) => {
+      if (driverFilter !== 'all' && String(r.driver_number) !== driverFilter) return false
+      if (
+        q &&
+        !r.code.toLowerCase().includes(q) &&
+        !r.full_name.toLowerCase().includes(q) &&
+        !r.team_name.toLowerCase().includes(q)
+      ) {
+        return false
+      }
+      return true
+    })
+    return sortOrder === 'desc' ? [...list].reverse() : list
+  }, [comms, driverFilter, searchQuery, sortOrder])
+
+  const filteredRc = useMemo(() => {
+    if (!comms) return []
+    const list = comms.race_control.filter((item) => {
+      if (rcFilter === 'all') return true
+      return item.filter_group === rcFilter
+    })
+    return [...list].reverse()
+  }, [comms, rcFilter])
+
+  const bannerStyle =
+    FLAG_BANNER_STYLE[comms?.flag_banner.status ?? 'GREEN'] ?? FLAG_BANNER_STYLE.GREEN
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6 animate-fadeIn bg-[#090a0b] text-white">
+      {/* Shared hidden audio element enforcing single active playback */}
+      <audio
+        ref={audioRef}
+        onTimeUpdate={() => {
+          if (audioRef.current) setCurrentTime(audioRef.current.currentTime)
+        }}
+        onLoadedMetadata={() => {
+          if (audioRef.current) setDuration(audioRef.current.duration || 0)
+        }}
+        onEnded={() => setIsPlaying(false)}
+        onError={() => {
+          if (activeClipId) {
+            setFailedClipIds((prev) => ({ ...prev, [activeClipId]: true }))
+          }
+          setIsPlaying(false)
+        }}
+      />
+
+      {/* Header & Session Picker */}
+      <BracketPanel variant="dark" className="p-5 sm:p-6 border border-[#2a2d36] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.14em] text-[#02d2e3] mb-1">
+              <span className="w-2 h-2 bg-[#02d2e3]" aria-hidden="true" />
+              <span>FIA RACE CONTROL &amp; PIT-WALL AUDIO</span>
+            </div>
+            <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-tight text-white">
+              TEAM RADIO &amp; RACE CONTROL<span className="text-[#02d2e3]">.</span>
+            </h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              aria-label="Season year"
+              value={year}
+              onChange={(e) => setYear(Number(e.target.value))}
+              className="h-9 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs font-medium uppercase text-white focus:border-[#02d2e3] focus:outline-none"
+            >
+              {years.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Grand Prix weekend"
+              value={activeWeekend?.meeting_key ?? ''}
+              onChange={(e) => {
+                const mk = Number(e.target.value)
+                setSelectedMeetingKey(mk)
+                const wk = weekends.find((w) => w.meeting_key === mk)
+                if (wk && wk.sessions.length > 0) {
+                  const pref =
+                    wk.sessions.find((s) => s.session_type.toLowerCase() === 'race') ??
+                    wk.sessions[wk.sessions.length - 1]
+                  setSelectedSessionKey(pref.session_key)
+                }
+              }}
+              className="h-9 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs font-medium uppercase tracking-[0.06em] text-white max-w-[280px] focus:border-[#02d2e3] focus:outline-none"
+            >
+              {weekends.map((w) => (
+                <option key={w.meeting_key} value={w.meeting_key}>
+                  {w.meeting_name} ({w.circuit_short_name})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {activeWeekend && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-[#2a2d36]">
+            {activeWeekend.sessions.map((sess) => {
+              const active = sess.session_key === selectedSessionKey
+              return (
+                <button
+                  key={sess.session_key}
+                  type="button"
+                  onClick={() => setSelectedSessionKey(sess.session_key)}
+                  className={`px-3 py-1.5 text-xs font-medium uppercase tracking-[0.1em] transition-colors cursor-pointer border ${
+                    active
+                      ? 'bg-[#02d2e3] text-[#090a0b] border-[#02d2e3]'
+                      : 'bg-[#1b1d24] text-[#b6c1c8] border-[#2a2d36] hover:text-white hover:border-[#02d2e3]/60'
+                  }`}
+                >
+                  {sess.session_name}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </BracketPanel>
+
+      {loading ? (
+        <Skeleton className="h-96" />
+      ) : error || !comms ? (
+        <ErrorState
+          title="Could not load radio & race control"
+          reason={error ?? 'comms_unavailable'}
+          onRetry={() => selectedSessionKey && setSelectedSessionKey(selectedSessionKey)}
+        />
+      ) : (
+        <>
+          {/* High-Visibility Session Flag Status Banner */}
+          <div
+            className={`border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${bannerStyle.bg} ${bannerStyle.border}`}
+          >
+            <div className="flex items-center gap-3">
+              <span className={`text-xs font-bold uppercase tracking-[0.14em] ${bannerStyle.text}`}>
+                {bannerStyle.label}
+              </span>
+              <span className="text-xs text-white">
+                {comms.flag_banner.message}
+              </span>
+            </div>
+            <span className="text-[11px] uppercase tracking-[0.1em] text-[#b6c1c8] tabular-nums">
+              {comms.radio.length} RADIO CLIPS · {comms.race_control.length} NOTICES
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Team Radio Feed */}
+            <BracketPanel variant="dark" className="lg:col-span-6 p-4 sm:p-5 border border-[#2a2d36] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+                  TEAM RADIO
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setSortOrder((s) => (s === 'desc' ? 'asc' : 'desc'))}
+                  className="text-xs uppercase tracking-[0.1em] text-[#02d2e3] hover:text-white cursor-pointer"
+                >
+                  SORT: {sortOrder === 'desc' ? 'NEWEST' : 'OLDEST'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <select
+                  aria-label="Filter radio by driver"
+                  value={driverFilter}
+                  onChange={(e) => setDriverFilter(e.target.value)}
+                  className="h-8 px-2.5 border border-[#2a2d36] bg-[#1b1d24] text-xs text-white focus:border-[#02d2e3] focus:outline-none"
+                >
+                  <option value="all">All drivers</option>
+                  {comms.drivers.map((d) => (
+                    <option key={d.driver_number} value={String(d.driver_number)}>
+                      #{d.driver_number} {d.code}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search driver or team"
+                  aria-label="Search team radio"
+                  className="flex-1 min-w-[160px] h-8 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs text-white placeholder:text-[rgb(255_255_255/0.4)] focus:border-[#02d2e3] focus:outline-none"
+                />
+              </div>
+
+              {filteredRadio.length === 0 ? (
+                <EmptyState
+                  title="No team radio clips"
+                  description="F1 did not publish team radio for this session or filter selection."
+                />
+              ) : (
+                <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
+                  {filteredRadio.map((clip) => (
+                    <RadioClipCard
+                      key={clip.id}
+                      clip={clip}
+                      isPlaying={activeClipId === clip.id && isPlaying}
+                      currentTime={activeClipId === clip.id ? currentTime : 0}
+                      duration={activeClipId === clip.id ? duration : 0}
+                      playbackRate={playbackRate}
+                      hasError={Boolean(failedClipIds[clip.id])}
+                      onTogglePlay={() => handleTogglePlay(clip)}
+                      onSeek={(t) => handleSeek(clip.id, t)}
+                      onCycleRate={handleCycleRate}
+                    />
+                  ))}
+                </div>
+              )}
+            </BracketPanel>
+
+            {/* Race Control Feed */}
+            <BracketPanel variant="dark" className="lg:col-span-6 p-4 sm:p-5 border border-[#2a2d36] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+                  RACE CONTROL
+                </h2>
+                <TabBar
+                  active={rcFilter}
+                  onChange={setRcFilter}
+                  tabs={[
+                    { id: 'all', label: 'All' },
+                    { id: 'flags_sc', label: 'Flags & SC' },
+                    { id: 'investigations', label: 'Stewards' },
+                    { id: 'track_limits', label: 'Track Limits' },
+                  ]}
+                />
+              </div>
+
+              {filteredRc.length === 0 ? (
+                <EmptyState
+                  title="No race control messages"
+                  description="No messages match the selected category for this session."
+                />
+              ) : (
+                <div className="divide-y divide-[#2a2d36] max-h-[600px] overflow-y-auto pr-1">
+                  {filteredRc.map((item) => {
+                    const badge = eventBadge(item)
+                    return (
+                      <div key={item.id} className="py-3 flex items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 border text-[10px] font-semibold uppercase tracking-[0.08em] ${badge.className}`}
+                            >
+                              {badge.label}
+                            </span>
+                            {item.lap_number ? (
+                              <Badge variant="neutral">LAP {item.lap_number}</Badge>
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-white leading-relaxed">
+                            {item.message}
+                          </p>
+                        </div>
+                        <span className="text-[11px] text-[#b6c1c8] tabular-nums shrink-0">
+                          {formatLocalTime(item.date)}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </BracketPanel>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

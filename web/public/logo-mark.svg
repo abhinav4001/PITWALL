@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>PitWall</title>
+  <path fill="#FFFFFF" fill-rule="evenodd" d="
+    M 42 38
+    L 230 38
+    L 212 146
+    C 208 170 190 184 162 184
+    L 96 184
+    L 87 218
+    L 26 218
+    Z
+    M 84 74
+    L 76 144
+    L 152 144
+    C 168 144 176 136 179 118
+    L 185 74
+    Z
+  "/>
+  <path fill="#E10600" d="
+    M 102 96
+    L 158 96
+    L 154 122
+    L 98 122
+    Z
+    M 110 196
+    L 216 196
+    L 210 218
+    L 104 218
+    Z
+  "/>
+</svg>

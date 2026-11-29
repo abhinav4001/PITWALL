@@ -39,6 +39,7 @@ import json
 import logging
 import random
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -58,23 +59,49 @@ class OpenF1Error(RuntimeError):
 
 
 class _Throttle:
-    """Serialises requests and enforces a minimum interval between them."""
+    """Serialises requests and enforces OpenF1 free-tier limits (3 req/s, 30 req/min)."""
 
-    def __init__(self, min_interval: float) -> None:
+    def __init__(
+        self,
+        min_interval: float = 0.35,
+        *,
+        max_per_second: int = 3,
+        max_per_minute: int = 30,
+    ) -> None:
         self.min_interval = max(0.0, min_interval)
+        self.max_per_second = max_per_second if self.min_interval > 0 else 0
+        self.max_per_minute = max_per_minute if self.min_interval > 0 else 0
         self._lock = asyncio.Lock()
         self._next_allowed = 0.0
+        self._sec_window: deque[float] = deque()
+        self._min_window: deque[float] = deque()
 
     async def acquire(self) -> None:
-        if self.min_interval <= 0:
+        if self.min_interval <= 0 and self.max_per_second <= 0 and self.max_per_minute <= 0:
             return
         async with self._lock:
-            now = time.monotonic()
-            wait = self._next_allowed - now
-            if wait > 0:
-                await asyncio.sleep(wait)
+            while True:
                 now = time.monotonic()
-            self._next_allowed = now + self.min_interval
+                wait = max(0.0, self._next_allowed - now)
+
+                while self._sec_window and now - self._sec_window[0] >= 1.0:
+                    self._sec_window.popleft()
+                while self._min_window and now - self._min_window[0] >= 60.0:
+                    self._min_window.popleft()
+
+                if self.max_per_second > 0 and len(self._sec_window) >= self.max_per_second:
+                    wait = max(wait, 1.0 - (now - self._sec_window[0]) + 0.01)
+                if self.max_per_minute > 0 and len(self._min_window) >= self.max_per_minute:
+                    wait = max(wait, 60.0 - (now - self._min_window[0]) + 0.05)
+
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                    continue
+
+                self._next_allowed = now + self.min_interval
+                self._sec_window.append(now)
+                self._min_window.append(now)
+                return
 
     def penalise(self, seconds: float) -> None:
         """Push the next request further out after a 429."""
@@ -88,15 +115,22 @@ class OpenF1Client:
         self,
         *,
         cache_dir: str | Path = "data/cache/openf1",
-        min_interval: float = 1.0,
+        min_interval: float = 0.35,
+        max_per_second: int = 3,
+        max_per_minute: int = 30,
         timeout: float = 30.0,
         max_retries: int = 4,
-        user_agent: str = "pitwall/1.0 (+https://github.com/pitwall)",
+        user_agent: str = "PitWall/2.0 (+https://github.com/abhinav4001/PITWALL)",
     ) -> None:
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.max_retries = max_retries
-        self._throttle = _Throttle(min_interval)
+        self._throttle = _Throttle(
+            min_interval,
+            max_per_second=max_per_second,
+            max_per_minute=max_per_minute,
+        )
+        self._mem_cache: dict[Path, tuple[float, list[dict[str, Any]] | dict[str, Any]]] = {}
         self._client = httpx.AsyncClient(
             timeout=timeout,
             headers={"User-Agent": user_agent},
@@ -142,12 +176,19 @@ class OpenF1Client:
         params = {k: v for k, v in (params or {}).items() if v is not None}
         cache_file = self._cache_path(endpoint, params)
 
+        if use_cache and cache_file in self._mem_cache:
+            ts, cached = self._mem_cache[cache_file]
+            if ttl is None or (time.time() - ts) <= ttl:
+                return cached
+
         if use_cache and cache_file.exists():
             age = time.time() - cache_file.stat().st_mtime
             if ttl is None or age <= ttl:
                 try:
                     with cache_file.open(encoding="utf-8") as handle:
-                        return json.load(handle)
+                        cached = json.load(handle)
+                    self._mem_cache[cache_file] = (cache_file.stat().st_mtime, cached)
+                    return cached
                 except (OSError, json.JSONDecodeError):
                     logger.warning("openf1: unreadable cache %s", cache_file)
 
@@ -189,6 +230,7 @@ class OpenF1Client:
                 return None
 
             if use_cache:
+                self._mem_cache[cache_file] = (time.time(), data)
                 try:
                     with cache_file.open("w", encoding="utf-8") as handle:
                         json.dump(data, handle)
@@ -222,8 +264,9 @@ class OpenF1Client:
         session_key: int | None = None,
         meeting_key: int | None = None,
         ttl: float | None = None,
+        include_cancelled: bool = False,
     ) -> list[dict[str, Any]]:
-        return await self._rows(
+        rows = await self._rows(
             "sessions",
             {
                 "year": year,
@@ -233,6 +276,26 @@ class OpenF1Client:
             },
             ttl=ttl,
         )
+        if include_cancelled:
+            return rows
+        return [row for row in rows if row.get("is_cancelled") is not True]
+
+    async def get_meetings(
+        self,
+        *,
+        year: int | None = None,
+        meeting_key: int | None = None,
+        ttl: float | None = None,
+        include_cancelled: bool = False,
+    ) -> list[dict[str, Any]]:
+        rows = await self._rows(
+            "meetings",
+            {"year": year, "meeting_key": meeting_key},
+            ttl=ttl,
+        )
+        if include_cancelled:
+            return rows
+        return [row for row in rows if row.get("is_cancelled") is not True]
 
     async def get_drivers(
         self, session_key: int, *, driver_number: int | None = None
@@ -394,3 +457,10 @@ class OpenF1Client:
 
     async def get_race_control(self, session_key: int) -> list[dict[str, Any]]:
         return await self._rows("race_control", {"session_key": session_key})
+
+    async def get_pit(
+        self, session_key: int, *, driver_number: int | None = None
+    ) -> list[dict[str, Any]]:
+        return await self._rows(
+            "pit", {"session_key": session_key, "driver_number": driver_number}
+        )

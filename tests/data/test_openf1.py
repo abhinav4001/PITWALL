@@ -98,3 +98,32 @@ async def test_all_driver_window_is_a_single_request(tmp_path) -> None:
     assert len(rows) == 5
     assert len(recorder.requests) == 1
     assert "driver_number" not in recorder.requests[0].url.params
+
+
+@pytest.mark.asyncio
+async def test_cancelled_sessions_and_meetings_are_filtered(tmp_path) -> None:
+    recorder = _Recorder(
+        [
+            httpx.Response(
+                200,
+                json=[
+                    {"session_key": 1, "is_cancelled": False},
+                    {"session_key": 2, "is_cancelled": True},
+                    {"session_key": 3},
+                ],
+            ),
+            httpx.Response(
+                200,
+                json=[
+                    {"meeting_key": 10, "is_cancelled": True},
+                    {"meeting_key": 11, "is_cancelled": False},
+                ],
+            ),
+        ]
+    )
+    async with _client(recorder, tmp_path) as client:
+        sessions = await client.get_sessions(year=2026)
+        meetings = await client.get_meetings(year=2026)
+
+    assert [s["session_key"] for s in sessions] == [1, 3]
+    assert [m["meeting_key"] for m in meetings] == [11]

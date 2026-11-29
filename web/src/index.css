@@ -1,104 +1,150 @@
 @import "tailwindcss";
 
-/* The theme is driven by a data attribute rather than the operating system,
-   so the user can switch it from the settings button. */
-@custom-variant light (&:where([data-theme='light'], [data-theme='light'] *));
+@theme {
+  --font-display: 'Oswald', system-ui, sans-serif;
+  --font-sans: 'Space Grotesk', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'Space Grotesk', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
 
 /* ---------------------------------------------------------------------------
-   Theme
-   Tailwind v4 does not ship these, so they are defined here rather than
-   silently doing nothing.
---------------------------------------------------------------------------- */
+   Core Editorial Light/Dark Surface System (3-tier token architecture)
+   --------------------------------------------------------------------------- */
+:root {
+  /* Light ground & ink */
+  --background: #f7fafb;
+  --surface-muted: #ebeef1;
+  --border-muted: #dfe5e9;
+  --foreground: #090a0b;
+  --foreground-muted: rgb(9 10 11 / 0.35);
 
-:root,
-[data-theme='dark'] {
-  --pw-bg: #020205;
-  --pw-surface: #09090b;
-  --pw-surface-2: #111113;
-  --pw-border: #27272a;
-  --pw-border-soft: #1c1c1f;
-  --pw-text: #e4e4e7;
+  /* Dark surfaces & ink */
+  --surface-black: #090a0b;
+  --surface-dark: #0e0f14;
+  --surface-dark-raised: #1b1d24;
+  --border-on-dark: #2a2d36;
+  --foreground-on-dark: #ffffff;
+  --foreground-on-dark-muted: #b6c1c8;
+  --foreground-on-dark-faint: rgb(255 255 255 / 0.4);
+
+  /* Primary cyan accent */
+  --accent: #02d2e3;
+  --accent-muted: rgb(2 210 227 / 0.25);
+
+  /* Compatibility aliases for inner pages until Phase 3 restyle */
+  --pw-bg: #090a0b;
+  --pw-surface: #0e0f14;
+  --pw-surface-2: #1b1d24;
+  --pw-surface-hover: #232630;
+  --pw-border: #2a2d36;
+  --pw-border-strong: rgba(255, 255, 255, 0.22);
+  --pw-text: #ffffff;
   --pw-text-strong: #ffffff;
-  --pw-text-muted: #a1a1aa;
-  --pw-text-dim: #52525b;
-  --pw-accent: #e10600;
-  --pw-grid: rgba(239, 68, 68, 0.08);
+  --pw-text-muted: #b6c1c8;
+  --pw-text-dim: rgb(255 255 255 / 0.45);
+  --pw-accent: #02d2e3;
+  --pw-gold: #eab308;
+
+  /* Motion curves */
+  --ease-flood: cubic-bezier(0.33, 0, 0, 1);
+  --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-[data-theme='light'] {
-  --pw-bg: #f4f4f5;
-  --pw-surface: #ffffff;
-  --pw-surface-2: #fafafa;
-  --pw-border: #d4d4d8;
-  --pw-border-soft: #e4e4e7;
-  --pw-text: #27272a;
-  --pw-text-strong: #09090b;
-  --pw-text-muted: #52525b;
-  --pw-text-dim: #a1a1aa;
-  --pw-accent: #e10600;
-  --pw-grid: rgba(225, 6, 0, 0.07);
-}
-
-/* The app's surfaces read from these variables, so a theme change is
-   instant and does not need every component to be re-written. */
 html,
 body {
-  background-color: var(--pw-bg);
-  color: var(--pw-text);
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
 }
 
-.pw-app {
-  background-color: var(--pw-bg);
-  color: var(--pw-text);
+.font-display {
+  font-family: var(--font-display);
 }
 
-.pw-surface {
-  background-color: var(--pw-surface);
-  border-color: var(--pw-border);
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-.pw-surface-2 {
-  background-color: var(--pw-surface-2);
-  border-color: var(--pw-border-soft);
+/* Chamfered cyan-flood button */
+.pw-chamfer-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+  transition: transform 150ms var(--ease-out-expo), color 250ms var(--ease-flood);
 }
 
-.pw-text {
-  color: var(--pw-text);
+.pw-chamfer-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 250ms var(--ease-flood);
+  z-index: 0;
 }
 
-.pw-text-strong {
-  color: var(--pw-text-strong);
+.pw-chamfer-btn:hover::before,
+.pw-chamfer-btn:focus-visible::before {
+  transform: scaleX(1);
 }
 
-.pw-text-muted {
-  color: var(--pw-text-muted);
+.pw-chamfer-btn:hover,
+.pw-chamfer-btn:focus-visible {
+  color: var(--surface-black);
 }
 
-.pw-text-dim {
-  color: var(--pw-text-dim);
+.pw-chamfer-btn:active {
+  transform: scale(0.98);
 }
 
-.pw-border {
-  border-color: var(--pw-border);
+@media (prefers-reduced-motion: reduce) {
+  .pw-chamfer-btn,
+  .pw-chamfer-btn::before,
+  .pw-gold-shimmer::after {
+    transition: none;
+    animation: none;
+  }
 }
 
-.pw-border-soft {
-  border-color: var(--pw-border-soft);
+/* Metallic championship gold sheen sweep (GPU-composited transform) */
+@keyframes pw-gold-sheen {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
 }
 
-.pw-grid {
-  background-image: radial-gradient(var(--pw-grid) 1px, transparent 1px);
-  background-size: 20px 20px;
+.pw-gold-shimmer {
+  position: relative;
+  overflow: hidden;
 }
 
-/* ---------------------------------------------------------------------------
-   Animations
---------------------------------------------------------------------------- */
+.pw-gold-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(245, 208, 97, 0.14) 50%,
+    transparent 100%
+  );
+  transform: translateX(-120%) skewX(-18deg);
+  animation: pw-gold-sheen 4.2s cubic-bezier(0.33, 0, 0.2, 1) infinite;
+  pointer-events: none;
+}
 
 @keyframes pitwall-fade-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -107,99 +153,5 @@ body {
 }
 
 .animate-fadeIn {
-  animation: pitwall-fade-in 220ms ease-out both;
-}
-
-.scrollbar-thin {
-  scrollbar-width: thin;
-  scrollbar-color: #3f3f46 transparent;
-}
-
-.scrollbar-thin::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.scrollbar-thin::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.scrollbar-thin::-webkit-scrollbar-thumb {
-  background-color: #3f3f46;
-  border-radius: 9999px;
-}
-
-.scrollbar-thumb-zinc-700 {
-  scrollbar-color: #3f3f46 transparent;
-}
-
-/* A flag out: the banner breathes so it cannot be missed. */
-@keyframes pitwall-flag-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0);
-  }
-  50% {
-    box-shadow: 0 0 26px -4px rgba(250, 204, 21, 0.55);
-  }
-}
-
-.animate-flag-pulse {
-  animation: pitwall-flag-pulse 1.8s ease-in-out infinite;
-}
-
-/* Rain over the weather strip. */
-@keyframes pitwall-rain {
-  0% {
-    transform: translateY(-20px);
-    opacity: 0;
-  }
-  15% {
-    opacity: 1;
-  }
-  85% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(120px);
-    opacity: 0;
-  }
-}
-
-.animate-rain {
-  animation: pitwall-rain linear infinite;
-}
-
-/* A slow drift for the "rain risk" haze. */
-@keyframes pitwall-drift {
-  0% {
-    transform: translateX(-12%);
-    opacity: 0;
-  }
-  50% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateX(12%);
-    opacity: 0;
-  }
-}
-
-.animate-drift {
-  animation: pitwall-drift 4.5s ease-in-out infinite;
-}
-
-/* A gentle breathing glow for the live indicators. */
-@keyframes pitwall-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
-}
-
-.animate-breathe {
-  animation: pitwall-breathe 2.4s ease-in-out infinite;
+  animation: pitwall-fade-in 180ms var(--ease-out-expo) both;
 }

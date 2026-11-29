@@ -17,17 +17,23 @@ import asyncio
 import contextlib
 import json
 import logging
-import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from pitwall.api.telemetry import router as telemetry_router
+from pitwall.api.telemetry import set_client_provider as set_telemetry_client_provider
+from pitwall.data.circuits import get_circuit_specs
+from pitwall.data.jolpica import JolpicaClient
 from pitwall.data.openf1 import OpenF1Client
+from pitwall.data.race_week_sync import RaceWeekSyncService
 from pitwall.data.radio import (
     RadioMessage,
     radio_message_from_row,
@@ -41,26 +47,15 @@ from pitwall.data.track import (
 from pitwall.engine.calibrate import fit_calibration
 from pitwall.engine.calibration import load_calibration, save_calibration
 from pitwall.engine.championship import (
+    compute_championship_hub,
     get_2026_constructor_standings,
     get_2026_driver_standings,
     get_championship_scenarios,
-)
-from pitwall.realtime.live import (
-    OpenF1LiveAdapter,
-    OpenF1LiveSource,
-    find_live_session,
-    latest_per_driver,
-)
-from pitwall.realtime.livetiming import (
-    LivetimingLiveAdapter,
-    _parse_utc,
-    session_is_running,
 )
 from pitwall.realtime.session_replay import (
     SessionReplayer,
     project_frame,
 )
-from pitwall.realtime.tick_loop import TickLoop
 
 logger = logging.getLogger(__name__)
 
@@ -75,18 +70,15 @@ OUTLINE_DIR = PROJECT_ROOT / "data" / "track_outlines"
 SESSION_DIR = Path(DEFAULT_DIR)
 if not SESSION_DIR.is_absolute():
     SESSION_DIR = PROJECT_ROOT / SESSION_DIR
+CACHE_DIR = PROJECT_ROOT / "data" / "cache"
 
 @contextlib.asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Start the OpenF1 client and the replay engine, and clean up after."""
+    """Start the OpenF1 and Jolpica clients and the replay engine, and clean up after."""
     await state.startup()
-    watcher = asyncio.create_task(state.watch_for_live())
     try:
         yield
     finally:
-        watcher.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await watcher
         await state.shutdown()
 
 
@@ -99,6 +91,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(telemetry_router)
+set_telemetry_client_provider(lambda: state.client)
 
 
 def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
@@ -108,7 +102,7 @@ def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
 
 def _source_name() -> str:
     """Where the frame on screen comes from, for traceability."""
-    return "livetiming.hub" if state.mode == "LIVE" else "openf1"
+    return "openf1"
 
 
 def _optional(source: Any, name: str, *args: Any) -> Any:
@@ -158,13 +152,13 @@ def _weather_summary() -> dict[str, Any]:
     if not readings:
         return _unavailable(
             "no_weather_feed",
-            reason_detail="The live timing feed has published no weather yet.",
+            reason_detail="No weather feed was published for this session.",
         )
     latest = readings[-1]
     raining = bool(latest.get("rainfall"))
     return {
         "available": True,
-        "source": "livetiming.weather",
+        "source": "openf1.weather",
         "rain_risk_percent": None,
         "condition": "wet" if raining else "clear",
         "clear_reports": 0,
@@ -187,10 +181,11 @@ def _weather_summary() -> dict[str, Any]:
 # shared state
 # ----------------------------------------------------------------------
 class PitWallState:
-    """Holds the openf1 client, the replay engine and the track projection."""
+    """Holds the OpenF1/Jolpica clients, the replay engine, and track projection."""
 
     def __init__(self) -> None:
         self.client: OpenF1Client | None = None
+        self.jolpica: JolpicaClient | None = None
         self.replayer: SessionReplayer | None = None
         self.projection: TrackProjection | None = None
         self.outline: dict[str, Any] | None = None
@@ -198,80 +193,58 @@ class PitWallState:
         self.year: int = 2024
         self.replay_speed: float = 1.0
         self.lock = asyncio.Lock()
-        self.loop: TickLoop | None = None
         self.mode: str = "REPLAY"
-        self.live_session: dict[str, Any] | None = None
-        #: F1's own live timing hub.  Free and unauthenticated.
-        self.livetiming: LivetimingLiveAdapter | None = None
         self._bundle: Any = None
-        #: Watcher ticks with an open, silent hub subscription.
-        self._silent_checks = 0
-        #: The next session due at this circuit, and when it was looked up.
-        self._next_session_at: datetime | None = None
-        self._next_session_checked: float = 0.0
-        #: Consecutive failed hub connections, and when to try again.
-        self._hub_failures = 0
-        self._hub_next_try = 0.0
-        #: The live track, traced by the cars themselves (live mode only).
-        self._live_trace: list[tuple[float, float]] = []
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self.race_week_sync = RaceWeekSyncService(CACHE_DIR / "tracks")
 
     async def startup(self) -> None:
-        self.client = OpenF1Client(min_interval=1.0)
+        self.client = OpenF1Client()
+        self.jolpica = JolpicaClient()
         await self._load_replay(DEFAULT_REPLAY_SESSION)
-        await self._check_for_live_session()
-        asyncio.create_task(self._follow_latest_session())
-        asyncio.create_task(self._live_geometry_loop())
+        task = asyncio.create_task(self._follow_latest_session())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+        sync_task = asyncio.create_task(self._race_week_sync_loop())
+        self._bg_tasks.add(sync_task)
+        sync_task.add_done_callback(self._bg_tasks.discard)
 
-    async def _live_geometry_loop(self) -> None:
-        """Keep the live map in step with the positions the cars are sending.
-
-        The outline is built from the cars' own path, so it has to be
-        refreshed as they circulate - otherwise the map would still be
-        showing the replay's circuit when the session starts.
-        """
+    async def _race_week_sync_loop(self) -> None:
+        """Sync race-week calendar and track geometry on startup and every 6 hours."""
         while True:
-            await asyncio.sleep(5)
-            if self.mode != "LIVE":
-                continue
             try:
-                self._rebuild_live_geometry()
-            except Exception as exc:  # noqa: BLE001 - the map must not crash
-                logger.debug("live geometry refresh failed: %s", exc)
+                await self.race_week_sync.sync(self.jolpica, self.client)
+            except Exception as exc:  # noqa: BLE001 - background sync must never crash app
+                logger.warning("race-week sync failed: %s", exc)
+            await asyncio.sleep(6 * 3600)
 
     async def _follow_latest_session(self) -> None:
-        """Keep the replay on the most recent session of this circuit.
-
-        The pit wall should not need a manual refresh each weekend: when a
-        session at this circuit has finished and its data is available, the
-        replay follows it.  The session pack is downloaded in the background,
-        and the current one keeps playing until the new one is ready.
-        """
+        """Keep the replay on the most recent finished race session."""
         while True:
             await asyncio.sleep(300)
-            if self.mode == "LIVE" or self.client is None:
+            if self.client is None:
                 continue
             try:
                 target = await self._latest_available_session()
             except Exception as exc:  # noqa: BLE001 - the watcher must survive
                 logger.warning("session lookup failed: %s", exc)
                 continue
-            if target is None or target == self.replayer.session_key:
+            current_key = self.replayer.session_key if self.replayer else None
+            if target is None or target == current_key:
                 continue
             logger.info("a newer session is available: %s", target)
             if await self._switch_replay(target):
                 logger.info("now following session %s", target)
 
     async def _latest_available_session(self) -> int | None:
-        """The newest session of this circuit whose data has been published.
-
-        OpenF1 publishes a session's data shortly after it ends, so the
-        candidates are tried newest first and the first one that actually
-        answers wins.
-        """
+        """The newest finished race session across the whole calendar."""
         if self.client is None:
             return None
         now = datetime.now(UTC)
-        sessions = await self.client.get_sessions(circuit_short_name=self.circuit)
+        current_year = now.year
+        sessions = await self.client.get_sessions(year=current_year)
+        if not sessions:
+            sessions = await self.client.get_sessions(year=current_year - 1)
         finished = [
             session
             for session in sessions
@@ -280,8 +253,6 @@ class PitWallState:
             and not session.get("is_cancelled")
         ]
         finished.sort(key=lambda session: session["date_end"], reverse=True)
-        # A race carries the most content, so it is preferred over a
-        # practice or qualifying session.
         races = [s for s in finished if s.get("session_type") == "Race"]
         others = [s for s in finished if s.get("session_type") != "Race"]
         for session in races + others:
@@ -289,6 +260,14 @@ class PitWallState:
                 int(session["session_key"]), driver_number=1
             )
             if laps:
+                circuit = session.get("circuit_short_name")
+                if circuit and circuit != self.circuit:
+                    logger.info(
+                        "latest race is at %s, switching from %s",
+                        circuit,
+                        self.circuit,
+                    )
+                    self.circuit = circuit
                 return int(session["session_key"])
         return None
 
@@ -301,13 +280,8 @@ class PitWallState:
         except Exception as exc:  # noqa: BLE001 - keep the current replay
             logger.warning("could not download session %s: %s", session_key, exc)
             return False
-        # Fit the physics for the new session so the strategy widgets keep
-        # working on it; a failed fit only costs the strategy panel.
         try:
             bundle = fit_calibration(session_key, SESSION_DIR)
-            # Only write when the numbers actually changed: the committed
-            # bundle would otherwise be rewritten (different key order) on
-            # every start, which shows up as noise in every diff.
             current = None
             try:
                 current = load_calibration(bundle.circuit, bundle.year)
@@ -320,144 +294,8 @@ class PitWallState:
             logger.warning("calibration for session %s failed: %s", session_key, exc)
         return await self._load_replay(session_key)
 
-    async def _check_for_live_session(self) -> bool:
-        """Switch to the real session when a race is actually running.
-
-        The pit wall decides this by itself.  Two feeds can carry the live
-        timing:
-
-        * **F1's own timing hub** (`/signalrcore`), which is free and
-          unauthenticated.  This is tried first.
-        * **OpenF1's live tier**, which costs EUR 9.90 a month.  This is the
-          fallback, for the case where the hub cannot be reached.
-
-        If neither has data, the replay stays in place and the reason is
-        reported rather than pretending.
-        """
-        if await self._connect_livetiming():
-            return True
-        return await self._connect_openf1_live()
-
-    def _hub_failed(self) -> None:
-        """Remember a failed connection and wait longer before the next try.
-
-        Measured on 2026-10-22: the hub answers 404 once its connection budget
-        is spent, and every further attempt spends it again.  The wait grows
-        to five minutes, which is the interval the hub itself uses.
-        """
-        self._hub_failures = min(self._hub_failures + 1, 5)
-        delay = min(300.0, 15.0 * 2 ** (self._hub_failures - 1))
-        # Around a session's start a five-minute wait could cost the first
-        # laps, so the wait is cut short when the calendar says the session
-        # is due.
-        now = datetime.now(UTC)
-        start = self._next_session_at
-        if start is not None and (
-            start - timedelta(minutes=5) <= now <= start + timedelta(minutes=60)
-        ):
-            delay = min(delay, 45.0)
-        self._hub_next_try = time.monotonic() + delay
-        logger.info(
-            "livetiming hub is not reachable: %s (trying again in %.0fs)",
-            self.livetiming.last_error if self.livetiming is not None else "unknown",
-            delay,
-        )
-
-    async def _connect_livetiming(self) -> bool:
-        """Try F1's own timing hub."""
-        if self.livetiming is None:
-            self.livetiming = LivetimingLiveAdapter()
-        source = self.livetiming.source
-        if not source.connected:
-            # The hub answers 404 while its connection budget is spent, and
-            # each attempt spends it further.  Back off like the socket does
-            # instead of asking once a minute for ever.
-            if time.monotonic() < self._hub_next_try:
-                return False
-            try:
-                await source.connect()
-            except Exception as exc:  # noqa: BLE001 - never fail startup
-                logger.warning("livetiming connect failed: %s", exc)
-                self._hub_failed()
-                return False
-            # ``connect`` returns as soon as the subscription is accepted.
-            # The session snapshot arrives in the Subscribe completion, so
-            # give it a moment before deciding whether a session is running;
-            # otherwise a live session is missed until the next watcher tick.
-            for _ in range(20):
-                if source.state.session:
-                    break
-                await asyncio.sleep(0.1)
-
-        if not source.connected:
-            self._hub_failed()
-            return False
-
-        self._hub_failures = 0
-        self._hub_next_try = 0.0
-
-        # The hub stays connected whether or not a session is running, and it
-        # keeps the last session in its snapshot afterwards, so the session it
-        # reports is what decides whether we go live.
-        session = source.state.session
-        if not session_is_running(session):
-            logger.info("livetiming hub is connected but no session is running")
-            self.mode = "REPLAY"
-            return False
-
-        self.live_session = {
-            "session_key": session.get("Key"),
-            "session_name": session.get("Name"),
-            "source": "livetiming",
-        }
-        self.mode = "LIVE"
-        self.replayer = self.livetiming  # type: ignore[assignment]
-        self.circuit = self.livetiming.circuit
-        self.year = self.livetiming.year
-        self._bundle = self._bundle_for(self.circuit, self.year)
-
-        # The replay's outline belongs to the replay's circuit, not to the
-        # live one.  Build the live circuit's real canonical outline so the
-        # map is never labelled with the wrong track.  If it cannot be built,
-        # clear it and let the endpoint say so honestly.
-        meeting = session.get("Meeting") or {}
-        circuit_key = (meeting.get("Circuit") or {}).get("Key")
-        try:
-            outline = resolve_outline(
-                OUTLINE_DIR,
-                self.circuit,
-                self.year,
-                circuit_key=int(circuit_key) if circuit_key is not None else None,
-            )
-        except Exception as exc:  # noqa: BLE001 - live timing must still start
-            logger.warning("could not build live outline for %s: %s", self.circuit, exc)
-            outline = None
-        if outline is not None:
-            self.outline = outline.to_dict()
-            self.projection = TrackProjection.from_outline(outline.points)
-        else:
-            self.outline = None
-            self.projection = None
-
-        self._rebuild_live_geometry()
-        # Rebuild the tick loop so it drives the live source, carrying the
-        # open browsers across - otherwise the page keeps receiving the
-        # replay's frames and never shows the session that is running.
-        await self._replace_loop(self.livetiming)
-        logger.info(
-            "following the live session %s (%s) at %s on F1's timing hub",
-            session.get("Key"),
-            session.get("Name"),
-            self.circuit,
-        )
-        return True
-
     def _bundle_for(self, circuit: str, year: int) -> Any:
-        """The calibration for a circuit and season, if one has been fitted.
-
-        Strategy numbers are only shown when a measured bundle exists for the
-        session being followed; a different season gets no invented forecast.
-        """
+        """The calibration for a circuit and season, if one has been fitted."""
         try:
             return load_calibration(circuit, year)
         except FileNotFoundError:
@@ -468,259 +306,17 @@ class PitWallState:
             )
             return None
 
-    async def _replace_loop(self, source: Any) -> None:
-        """Point the tick loop at a new source, keeping browsers attached.
-
-        The browser subscribes to one loop, so swapping the source without
-        moving the subscribers across would leave the page showing the old
-        feed for ever - which is exactly how the 2024 replay stayed on screen
-        through a live practice session.
-        """
-        old = self.loop
-        was_running = old is not None and old.is_running
-        new = TickLoop(source, self.projection, self._bundle)
-        new.speed = self.replay_speed
-        if old is not None:
-            new.take_clients_from(old)
-        self.loop = new
-        if old is not None:
-            await old.stop()
-        if was_running:
-            new.start()
-
-    def _rebuild_live_geometry(self) -> None:
-        """Point the map at the live positions.
-
-        F1's live feed reports X/Y in **its own** two-dimensional frame, not
-        in GPS coordinates, so the replay's GPS outline cannot be reused -
-        the cars would be drawn in the wrong place.  The outline is therefore
-        the path the cars have actually driven this session, which is a real
-        lap traced by a real car with nothing invented.  It fills in as the
-        session runs.
-        """
-        if self.livetiming is None:
-            return
-        source = self.livetiming.source
-        bounds = source.bounds()
-        trace = source.trace()
-        if bounds is None or len(trace) < 10:
-            self._live_trace = []
-            # Put the canonical outline back on its own projection.  The
-            # live trace uses F1's internal coordinate frame, which is not
-            # the same frame as the FastF1/OpenF1 outline.
-            if self.outline:
-                points = [
-                    (float(p["x"]), float(p["y"]))
-                    for p in self.outline.get("points") or []
-                ]
-                if points:
-                    self.projection = TrackProjection.from_outline(points)
-                    if self.loop is not None:
-                        self.loop.projection = self.projection
-            return
-        self._live_trace = trace
-        min_x, max_x, min_y, max_y = bounds
-        pad_x = max((max_x - min_x) * 0.03, 1.0)
-        pad_y = max((max_y - min_y) * 0.03, 1.0)
-        lo_x, hi_x = min_x - pad_x, max_x + pad_x
-        lo_y, hi_y = min_y - pad_y, max_y + pad_y
-
-        # Keep the map still unless the cars have driven outside it: re-scaling
-        # on every tick would make the whole circuit drift under the dots.
-        current = self.projection
-        if (
-            current is not None
-            and current.min_x <= lo_x
-            and current.max_x >= hi_x
-            and current.min_y <= lo_y
-            and current.max_y >= hi_y
-        ):
-            return
-        self.projection = TrackProjection(
-            min_x=lo_x, max_x=hi_x, min_y=lo_y, max_y=hi_y
-        )
-        # The tick loop holds its own reference, and it is the one that draws
-        # the cars, so it is pointed at the new projection too.
-        if self.loop is not None:
-            self.loop.projection = self.projection
-
-    async def _connect_openf1_live(self) -> bool:
-        """Fall back to OpenF1's live tier."""
-        if self.client is None:
-            return False
-        try:
-            session = await find_live_session(self.client, circuit=self.circuit)
-        except Exception as exc:  # noqa: BLE001 - never fail startup
-            logger.warning("live session lookup failed: %s", exc)
-            return False
-        if not session:
-            self.live_session = None
-            self.mode = "REPLAY"
-            return False
-
-        adapter = OpenF1LiveAdapter(
-            self.client, int(session["session_key"]), session_meta=session
-        )
-        if not await adapter.refresh():
-            logger.info("live session %s has no data yet", session["session_key"])
-            self.live_session = None
-            self.mode = "REPLAY"
-            return False
-
-        self.live_session = session
-        self.mode = "LIVE"
-        self.replayer = adapter  # type: ignore[assignment]
-        self.circuit = adapter.circuit
-        self.year = adapter.year
-        self._bundle = self._bundle_for(self.circuit, self.year)
-        outline = load_outline(OUTLINE_DIR, self.circuit, self.year)
-        if outline is not None:
-            self.outline = outline.to_dict()
-            self.projection = TrackProjection.from_outline(outline.points)
-        # Rebuild the tick loop so it drives the live source.
-        await self._replace_loop(adapter)
-        logger.info("following live session %s at %s", session["session_key"], self.circuit)
-        return True
-
     async def shutdown(self) -> None:
-        if self.loop is not None:
-            await self.loop.stop()
-            self.loop = None
-        if self.livetiming is not None:
-            await self.livetiming.source.aclose()
-            self.livetiming = None
+        for task in list(self._bg_tasks):
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         if self.client is not None:
             await self.client.aclose()
             self.client = None
-
-    async def watch_for_live(self, interval: float = 60.0) -> None:
-        """Keep checking whether a real session has started.
-
-        The pit wall follows the replay until a session is actually running,
-        then switches to the live feed by itself.  The check repeats so a race
-        that starts while the app is open is picked up without a restart.
-        """
-        while True:
-            try:
-                if self.mode == "LIVE":
-                    # The live track fills in as the cars circulate, so the
-                    # map is refreshed while the session runs.
-                    if self._session_has_ended():
-                        logger.info("the live session has ended; back to the replay")
-                        await self._back_to_replay()
-                    else:
-                        self._rebuild_live_geometry()
-                else:
-                    await self._check_for_live_session()
-                    await self._refresh_a_silent_hub()
-            except Exception as exc:  # noqa: BLE001 - the watcher must survive
-                logger.warning("live session check failed: %s", exc)
-            await asyncio.sleep(interval)
-
-    async def _refresh_a_silent_hub(self) -> None:
-        """Reopen a subscription the hub may never push a new session to.
-
-        Three cases need this:
-
-        * a subscription opened before any session has started, which has
-          received nothing at all - reopened every half hour;
-        * a subscription made during one session, now looking at a finished
-          one - reopened every twenty minutes;
-        * a session that is scheduled to be running right now - reopened
-          every two minutes, so the start is not missed by twenty.
-
-        All three rates are ones the hub's connection budget is comfortable
-        with.
-        """
-        if self.livetiming is None:
-            return
-        source = self.livetiming.source
-        now = datetime.now(UTC)
-        start = await self._next_session_start()
-        imminent = (
-            start is not None
-            and start - timedelta(minutes=5) <= now <= start + timedelta(minutes=60)
-        )
-        if imminent:
-            limit = 2
-        elif source.state.frames_received:
-            limit = 20
-        else:
-            limit = 30
-        self._silent_checks += 1
-        if self._silent_checks < limit:
-            return
-        self._silent_checks = 0
-        logger.info("livetiming: reopening the subscription to look for a session")
-        # Dropping the source makes the next check negotiate a fresh socket
-        # and subscribe again from scratch.
-        await source.aclose()
-        self.livetiming = None
-
-    async def _next_session_start(self) -> datetime | None:
-        """When the next session at this circuit is due to start.
-
-        Used only to decide how often to reopen the hub subscription while no
-        session is running.  The calendar is cached, so the free API tier is
-        barely touched.
-        """
-        now = datetime.now(UTC)
-        if self._next_session_at is not None and (
-            now - self._next_session_at < timedelta(minutes=60)
-        ):
-            return self._next_session_at
-        if self.client is None:
-            return None
-        if now.timestamp() - self._next_session_checked < 600:
-            return self._next_session_at
-        self._next_session_checked = now.timestamp()
-        try:
-            sessions = await self.client.get_sessions(
-                circuit_short_name=self.circuit
-            )
-        except Exception as exc:  # noqa: BLE001 - the calendar is a nicety
-            logger.debug("session calendar lookup failed: %s", exc)
-            return self._next_session_at
-        upcoming = []
-        for session in sessions:
-            when = _parse_utc(session.get("date_start"))
-            if when is None or session.get("is_cancelled"):
-                continue
-            if when >= now - timedelta(minutes=60):
-                upcoming.append(when)
-        self._next_session_at = min(upcoming) if upcoming else None
-        return self._next_session_at
-
-    def _session_has_ended(self) -> bool:
-        """Whether the hub has stopped reporting a running session."""
-        if self.livetiming is None:
-            return True
-        state = self.livetiming.source.state
-        if not session_is_running(state.session):
-            return True
-        last = state.last_frame_at
-        if last is not None:
-            try:
-                return (datetime.now(UTC) - last).total_seconds() > 600
-            except (TypeError, ValueError):
-                return False
-        return False
-
-    async def _back_to_replay(self) -> None:
-        """Drop the live feed and follow the replay again.
-
-        The tick loop is left in place: loading the replay swaps the source
-        and moves the connected browsers across, so nothing goes dark.
-        """
-        if self.livetiming is not None:
-            await self.livetiming.source.aclose()
-            self.livetiming = None
-        self.mode = "REPLAY"
-        self.live_session = None
-        self._live_trace = []
-        if not await self._load_replay(DEFAULT_REPLAY_SESSION) and self.loop is not None:
-            await self.loop.stop()
-            self.loop = None
+        if self.jolpica is not None:
+            await self.jolpica.aclose()
+            self.jolpica = None
 
     async def _load_replay(self, session_key: int) -> bool:
         if not SessionPack.exists(session_key, SESSION_DIR):
@@ -731,9 +327,6 @@ class PitWallState:
         self.circuit = self.replayer.circuit
         self.year = self.replayer.year
 
-        # The layout follows the calendar: it is looked up by the circuit key
-        # for the season and built on demand, so a new season or a new circuit
-        # needs nothing by hand.
         circuit_key = pack.meta.get("circuit_key")
         outline = resolve_outline(
             OUTLINE_DIR,
@@ -749,19 +342,7 @@ class PitWallState:
 
         self.outline = outline.to_dict()
         self.projection = TrackProjection.from_outline(outline.points)
-
-        # The pit-wall engine only runs with a fitted calibration bundle.
-        bundle = None
-        try:
-            bundle = load_calibration(self.circuit, self.year)
-        except FileNotFoundError:
-            logger.warning(
-                "no calibration bundle for %s %s: strategy widgets stay unavailable",
-                self.circuit,
-                self.year,
-            )
-        self._bundle = bundle
-        await self._replace_loop(self.replayer)
+        self._bundle = self._bundle_for(self.circuit, self.year)
         return True
 
     def frame_payload(self) -> dict[str, Any]:
@@ -789,6 +370,10 @@ class ChatRequest(BaseModel):
     driver_number: int | None = None
 
 
+class SelectReplayRequest(BaseModel):
+    session_key: int
+
+
 # ----------------------------------------------------------------------
 # endpoints
 # ----------------------------------------------------------------------
@@ -811,12 +396,8 @@ async def current_session() -> dict[str, Any]:
     """
     payload: dict[str, Any] = {
         "available": state.replayer is not None,
-        "source": (
-            ("livetiming.hub" if state.mode == "LIVE" else "openf1.session_pack")
-            if state.replayer
-            else "unavailable"
-        ),
-        "mode": state.mode,
+        "source": "openf1.session_pack" if state.replayer else "unavailable",
+        "mode": "REPLAY",
     }
     if state.replayer is not None:
         meta = state.replayer.meta
@@ -838,7 +419,7 @@ async def current_session() -> dict[str, Any]:
                 "date_start": meta.get("date_start"),
                 "date_end": meta.get("date_end"),
                 "total_laps": getattr(state.replayer, "total_laps", None),
-                "status": "LIVE" if state.mode == "LIVE" else "REPLAY_ACTIVE",
+                "status": "REPLAY_ACTIVE",
             }
         )
     else:
@@ -846,17 +427,23 @@ async def current_session() -> dict[str, Any]:
 
     if state.client is not None:
         try:
-            sessions = await state.client.get_sessions(circuit_short_name=state.circuit)
+            now_utc = datetime.now(UTC)
+            # Find the upcoming session across the entire championship calendar
+            sessions = await state.client.get_sessions(year=now_utc.year)
+            if not sessions:
+                sessions = await state.client.get_sessions(year=now_utc.year + 1)
             future = [
                 s
                 for s in sessions
                 if s.get("date_start")
-                and s["date_start"] > datetime.now(UTC).isoformat()
+                and s["date_start"] > now_utc.isoformat()
                 and not s.get("is_cancelled")
             ]
             future.sort(key=lambda s: s["date_start"])
             if future:
                 payload["next_session"] = future[0]
+                races = [s for s in future if s.get("session_type") == "Race"]
+                payload["upcoming_race"] = races[0] if races else future[0]
         except Exception as exc:  # noqa: BLE001 - never fail the endpoint
             payload["next_session_error"] = str(exc)
     return payload
@@ -879,7 +466,11 @@ async def circuits_list() -> dict[str, Any]:
     """Every circuit on the calendar, with the key the outline is built from."""
     if state.client is None:
         return _unavailable("openf1_unavailable")
-    sessions = await state.client.get_sessions()
+    now = datetime.now(UTC)
+    # Fetch the current year; fall back to previous if no data yet.
+    sessions = await state.client.get_sessions(year=now.year)
+    if not sessions:
+        sessions = await state.client.get_sessions(year=now.year - 1)
     seen: dict[str, dict[str, Any]] = {}
     for session in sessions:
         name = session.get("circuit_short_name")
@@ -1003,33 +594,6 @@ async def current_outline() -> dict[str, Any]:
     if projection is None:
         return _unavailable("no_track_geometry")
 
-    if state.mode == "LIVE":
-        trace = state._live_trace  # noqa: SLF001 - same package
-        if len(trace) >= 10:
-            return {
-                "available": True,
-                "source": "livetiming.positions",
-                "circuit": state.circuit,
-                "year": state.year,
-                "points": [
-                    {"x": projection.project(x, y)[0], "y": projection.project(x, y)[1]}
-                    for x, y in trace
-                ],
-                "raw_points": [{"x": x, "y": y} for x, y in trace],
-                "corners": [],
-                "start_finish": None,
-                "view_box": {
-                    "width": projection.view_width,
-                    "height": projection.view_height,
-                },
-                "projection": projection.as_dict(),
-                "metadata": {"point_count": len(trace)},
-            }
-        # The free feed is not publishing car positions for this session, so
-        # there is no driven path to trace.  Show the real circuit outline
-        # instead of an empty box; the UI says plainly that the cars are not
-        # placed, and nothing is invented.
-
     outline = state.outline
     if not outline:
         return _unavailable("outline_not_built", circuit=state.circuit, year=state.year)
@@ -1037,12 +601,7 @@ async def current_outline() -> dict[str, Any]:
         "available": True,
         "source": outline.get("source"),
         "mode": state.mode,
-        "note": (
-            "F1's free feed is not publishing car positions; showing the "
-            "circuit outline only."
-            if state.mode == "LIVE"
-            else None
-        ),
+        "note": None,
         "circuit": outline.get("circuit", state.circuit),
         "year": outline.get("year", state.year),
         "points": [
@@ -1064,12 +623,27 @@ async def current_outline() -> dict[str, Any]:
         ],
         "start_finish": (
             {
-                "x": projection.project(*outline["start_finish"])[0],
-                "y": projection.project(*outline["start_finish"])[1],
+                "x": projection.project(
+                    float(outline["start_finish"]["x"]),
+                    float(outline["start_finish"]["y"]),
+                )[0],
+                "y": projection.project(
+                    float(outline["start_finish"]["x"]),
+                    float(outline["start_finish"]["y"]),
+                )[1],
             }
-            if isinstance(outline.get("start_finish"), (list, tuple))
-            and len(outline["start_finish"]) == 2
-            else None
+            if isinstance(outline.get("start_finish"), dict)
+            and "x" in outline["start_finish"]
+            and "y" in outline["start_finish"]
+            else (
+                {
+                    "x": projection.project(*outline["start_finish"])[0],
+                    "y": projection.project(*outline["start_finish"])[1],
+                }
+                if isinstance(outline.get("start_finish"), (list, tuple))
+                and len(outline["start_finish"]) == 2
+                else None
+            )
         ),
         "view_box": {"width": projection.view_width, "height": projection.view_height},
         "projection": projection.as_dict(),
@@ -1077,16 +651,279 @@ async def current_outline() -> dict[str, Any]:
     }
 
 
+def _parse_jolpica_dt(date_str: str | None, time_str: str | None) -> datetime | None:
+    """Parse Jolpica date + time strings into an aware UTC datetime."""
+    if not date_str:
+        return None
+    raw = f"{date_str}T{time_str or '12:00:00Z'}"
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _race_sessions(race: dict[str, Any]) -> list[dict[str, str]]:
+    """Build ordered session timetable for a Jolpica race object."""
+    mapping = [
+        ("FirstPractice", "Practice 1", "FP1"),
+        ("SecondPractice", "Practice 2", "FP2"),
+        ("ThirdPractice", "Practice 3", "FP3"),
+        ("SprintQualifying", "Sprint Qualifying", "SQ"),
+        ("Sprint", "Sprint", "SPR"),
+        ("Qualifying", "Qualifying", "Q"),
+    ]
+    sessions: list[dict[str, str]] = []
+    for key, label, code in mapping:
+        part = race.get(key)
+        if isinstance(part, dict) and part.get("date"):
+            dt = _parse_jolpica_dt(part.get("date"), part.get("time"))
+            if dt is not None:
+                sessions.append({"code": code, "name": label, "date_start": dt.isoformat()})
+    race_dt = _parse_jolpica_dt(race.get("date"), race.get("time"))
+    if race_dt is not None:
+        sessions.append({"code": "RACE", "name": "Grand Prix", "date_start": race_dt.isoformat()})
+    sessions.sort(key=lambda s: s["date_start"])
+    return sessions
+
+
+@app.get("/api/next-race")
+async def next_race() -> dict[str, Any]:
+    """Detect the next upcoming Grand Prix (or active weekend / off-season)."""
+    if state.jolpica is None:
+        return _unavailable("jolpica_unavailable")
+
+    now = datetime.now(UTC)
+    races = await state.jolpica.get_season_schedule("current")
+    if not races:
+        return _unavailable("calendar_unavailable")
+
+    selected: dict[str, Any] | None = None
+    selected_sessions: list[dict[str, str]] = []
+    status = "off_season"
+
+    for race in races:
+        sessions = _race_sessions(race)
+        if not sessions:
+            continue
+        first_dt = datetime.fromisoformat(sessions[0]["date_start"])
+        race_dt = datetime.fromisoformat(sessions[-1]["date_start"])
+        if race_dt + timedelta(hours=3) > now:
+            selected = race
+            selected_sessions = sessions
+            status = "weekend_in_progress" if now >= first_dt else "upcoming"
+            break
+
+    if selected is None:
+        next_year_races = await state.jolpica.get_season_schedule(now.year + 1)
+        if next_year_races:
+            selected = next_year_races[0]
+            selected_sessions = _race_sessions(selected)
+            status = "upcoming"
+        else:
+            selected = races[-1]
+            selected_sessions = _race_sessions(selected)
+            status = "off_season"
+
+    circuit = selected.get("Circuit") or {}
+    loc = circuit.get("Location") or {}
+    circuit_id = circuit.get("circuitId")
+    specs = get_circuit_specs(circuit_id)
+
+    outline_points: list[dict[str, float]] | None = None
+    short = specs.get("short_name")
+    if short:
+        outline = load_outline(OUTLINE_DIR, str(short), int(selected.get("season") or now.year))
+        if outline is not None and outline.points:
+            proj = TrackProjection.from_outline(outline.points)
+            outline_points = [
+                {"x": round(proj.project(x, y)[0], 2), "y": round(proj.project(x, y)[1], 2)}
+                for x, y in outline.points
+            ]
+
+    next_session = None
+    for s in selected_sessions:
+        s_dt = datetime.fromisoformat(s["date_start"])
+        if s_dt > now:
+            next_session = s
+            break
+
+    return {
+        "available": True,
+        "source": "jolpica",
+        "status": status,
+        "season": selected.get("season"),
+        "round": int(selected["round"]) if selected.get("round") else None,
+        "race_name": selected.get("raceName"),
+        "circuit_id": circuit_id,
+        "circuit_name": circuit.get("circuitName"),
+        "locality": loc.get("locality"),
+        "country": loc.get("country") or specs.get("country"),
+        "date_start": selected_sessions[-1]["date_start"] if selected_sessions else None,
+        "next_session": next_session,
+        "sessions": selected_sessions,
+        "specs": {
+            **specs,
+            "outline_points": outline_points,
+        },
+    }
+
+
+@app.get("/api/race-week/current")
+async def race_week_current() -> dict[str, Any]:
+    """Return the active/next Grand Prix metadata, timetable, and 2D/3D track geometry."""
+    cached = state.race_week_sync.load_cached_snapshot()
+    if cached is not None:
+        return cached
+    return await state.race_week_sync.sync(state.jolpica, state.client)
+
+
+@app.post("/api/race-week/sync")
+async def race_week_sync_trigger() -> dict[str, Any]:
+    """Manually trigger a race-week calendar & track layout sync."""
+    return await state.race_week_sync.sync(state.jolpica, state.client)
+
+
+@app.get("/api/paddock-brief")
+async def paddock_brief() -> dict[str, Any]:
+    """Latest completed GP podium/fastest lap + 5-round calendar strip."""
+    if state.jolpica is None:
+        return _unavailable("jolpica_unavailable")
+
+    now = datetime.now(UTC)
+    races = await state.jolpica.get_season_schedule("current")
+    if not races:
+        return _unavailable("calendar_unavailable")
+
+    next_idx = len(races) - 1
+    next_status = "off_season"
+    for i, race in enumerate(races):
+        sessions = _race_sessions(race)
+        if not sessions:
+            continue
+        first_dt = datetime.fromisoformat(sessions[0]["date_start"])
+        race_dt = datetime.fromisoformat(sessions[-1]["date_start"])
+        if race_dt + timedelta(hours=3) > now:
+            next_idx = i
+            next_status = "LIVE" if now >= first_dt else "NEXT"
+            break
+
+    start_idx = max(0, min(next_idx - 2, len(races) - 5))
+    end_idx = min(len(races), start_idx + 5)
+    window = races[start_idx:end_idx]
+
+    latest_gp: dict[str, Any] | None = None
+    strip: list[dict[str, Any]] = []
+    for i, race in enumerate(window):
+        abs_idx = start_idx + i
+        rnd = int(race.get("round") or (abs_idx + 1))
+        season = str(race.get("season") or now.year)
+        circuit = race.get("Circuit") or {}
+        loc = circuit.get("Location") or {}
+        is_past = abs_idx < next_idx or (next_status == "off_season" and abs_idx <= next_idx)
+        is_current = abs_idx == next_idx and next_status != "off_season"
+
+        winner_name: str | None = None
+        if is_past:
+            res_races = await state.jolpica.get_race_results(season, rnd, ttl=3600.0)
+            if res_races:
+                results = res_races[0].get("Results") or []
+                if results:
+                    d1 = results[0].get("Driver") or {}
+                    winner_name = d1.get("familyName") or d1.get("code")
+                    is_latest = abs_idx == next_idx - 1 or (
+                        next_status == "off_season" and abs_idx == next_idx
+                    )
+                    if is_latest:
+                        d2 = (results[1].get("Driver") or {}) if len(results) > 1 else {}
+                        d3 = (results[2].get("Driver") or {}) if len(results) > 2 else {}
+                        fl_driver = None
+                        fl_time = None
+                        for r in results:
+                            fl = r.get("FastestLap") or {}
+                            if str(fl.get("rank")) == "1":
+                                fl_driver = (r.get("Driver") or {}).get("code") or (
+                                    r.get("Driver") or {}
+                                ).get("familyName")
+                                fl_time = (fl.get("Time") or {}).get("time")
+                                break
+                        latest_gp = {
+                            "round": rnd,
+                            "season": season,
+                            "race_name": race.get("raceName"),
+                            "circuit_name": circuit.get("circuitName"),
+                            "date": race.get("date"),
+                            "winner": (
+                                f"{d1.get('givenName', '')} {d1.get('familyName', '')}".strip()
+                            ),
+                            "winner_team": ((results[0].get("Constructor") or {}).get("name")),
+                            "p2": f"{d2.get('givenName', '')} {d2.get('familyName', '')}".strip()
+                            if d2
+                            else None,
+                            "p3": f"{d3.get('givenName', '')} {d3.get('familyName', '')}".strip()
+                            if d3
+                            else None,
+                            "fastest_lap": (
+                                f"{fl_driver} ({fl_time})"
+                                if fl_driver and fl_time
+                                else fl_time
+                            ),
+                        }
+
+        strip.append(
+            {
+                "round": rnd,
+                "race_name": race.get("raceName"),
+                "short_name": loc.get("locality") or circuit.get("circuitId"),
+                "country": loc.get("country"),
+                "date": race.get("date"),
+                "status": next_status if is_current else ("DONE" if is_past else "UPCOMING"),
+                "winner": winner_name,
+            }
+        )
+
+    return {
+        "available": True,
+        "source": "jolpica",
+        "latest_completed_gp": latest_gp,
+        "calendar_strip": strip,
+    }
+
+
+@app.get("/api/calendar")
+async def calendar(year: int | str = "current") -> dict[str, Any]:
+    """Season race calendar from Jolpica-F1."""
+    if state.jolpica is None:
+        return _unavailable("jolpica_unavailable")
+    races = await state.jolpica.get_season_schedule(year)
+    if not races:
+        return _unavailable("calendar_unavailable")
+    return {
+        "available": True,
+        "source": "jolpica",
+        "year": races[0].get("season"),
+        "races": races,
+    }
+
+
+@app.get("/api/championship/hub")
+async def championship_hub(year: int | str = "current") -> dict[str, Any]:
+    """Live Drivers' & Constructors' Championship Hub with mathematical title odds."""
+    return await compute_championship_hub(state.jolpica, year=year)
+
+
 @app.get("/api/championship/drivers")
 async def championship_drivers() -> list[dict[str, Any]]:
-    """The 2026 drivers' championship with computed title odds."""
-    return [standing.model_dump() for standing in get_2026_driver_standings()]
+    """Drivers' championship standings with computed title odds."""
+    hub = await compute_championship_hub(state.jolpica)
+    return hub.get("drivers") or [s.model_dump() for s in get_2026_driver_standings()]
 
 
 @app.get("/api/championship/constructors")
 async def championship_constructors() -> list[dict[str, Any]]:
-    """The 2026 constructors' championship."""
-    return [standing.model_dump() for standing in get_2026_constructor_standings()]
+    """Constructors' championship standings with computed title odds."""
+    hub = await compute_championship_hub(state.jolpica)
+    return hub.get("constructors") or [s.model_dump() for s in get_2026_constructor_standings()]
 
 
 @app.get("/api/championship/scenarios")
@@ -1132,8 +969,6 @@ async def positions(
             state.replayer.seek(at)
         frame = state.replayer.frame(replay_speed=state.replay_speed)
         payload = project_frame(frame, state.projection)
-        if state.loop is not None:
-            state.loop.add_lookahead(payload)
     positions_available = any(
         row.get("x") is not None and row.get("y") is not None
         for row in payload["drivers"]
@@ -1266,6 +1101,261 @@ async def replay_control(
     }
 
 
+CIRCUIT_GP_NAMES: dict[str, str] = {
+    "Austin": "United States Grand Prix",
+    "Monza": "Italian Grand Prix",
+    "Silverstone": "British Grand Prix",
+    "Spa-Francorchamps": "Belgian Grand Prix",
+    "Monaco": "Monaco Grand Prix",
+    "Monte Carlo": "Monaco Grand Prix",
+    "Interlagos": "São Paulo Grand Prix",
+    "Sakhir": "Bahrain Grand Prix",
+    "Jeddah": "Saudi Arabian Grand Prix",
+    "Melbourne": "Australian Grand Prix",
+    "Suzuka": "Japanese Grand Prix",
+    "Shanghai": "Chinese Grand Prix",
+    "Miami": "Miami Grand Prix",
+    "Imola": "Emilia Romagna Grand Prix",
+    "Montreal": "Canadian Grand Prix",
+    "Catalunya": "Spanish Grand Prix",
+    "Spielberg": "Austrian Grand Prix",
+    "Hungaroring": "Hungarian Grand Prix",
+    "Zandvoort": "Dutch Grand Prix",
+    "Baku": "Azerbaijan Grand Prix",
+    "Singapore": "Singapore Grand Prix",
+    "Mexico City": "Mexico City Grand Prix",
+    "Las Vegas": "Las Vegas Grand Prix",
+    "Lusail": "Qatar Grand Prix",
+    "Yas Marina Circuit": "Abu Dhabi Grand Prix",
+}
+
+FEATURED_REPLAY_SESSIONS = [
+    {
+        "session_key": 9617,
+        "year": 2024,
+        "meeting_name": "United States Grand Prix",
+        "circuit": "Austin",
+        "location": "Circuit of The Americas",
+        "country": "United States",
+        "date": "2024-10-20",
+        "total_laps": 56,
+        "winner": "Charles Leclerc",
+        "highlight": (
+            "Ferrari 1-2 finish; Leclerc controls from Turn 1 as Norris & Verstappen duel."
+        ),
+    },
+    {
+        "session_key": 9888,
+        "year": 2025,
+        "meeting_name": "United States Grand Prix",
+        "circuit": "Austin",
+        "location": "Circuit of The Americas",
+        "country": "United States",
+        "date": "2025-10-19",
+        "total_laps": 56,
+        "winner": "Max Verstappen",
+        "highlight": "High-degradation tyre strategy thriller under extreme track temperatures.",
+    },
+    {
+        "session_key": 9583,
+        "year": 2024,
+        "meeting_name": "Italian Grand Prix",
+        "circuit": "Monza",
+        "location": "Autodromo Nazionale Monza",
+        "country": "Italy",
+        "date": "2024-09-01",
+        "total_laps": 53,
+        "winner": "Charles Leclerc",
+        "highlight": (
+            "The Temple of Speed: Leclerc pulls off legendary 1-stop strategy for home victory."
+        ),
+    },
+    {
+        "session_key": 9563,
+        "year": 2024,
+        "meeting_name": "Belgian Grand Prix",
+        "circuit": "Spa-Francorchamps",
+        "location": "Circuit de Spa-Francorchamps",
+        "country": "Belgium",
+        "date": "2024-07-28",
+        "total_laps": 44,
+        "winner": "Lewis Hamilton",
+        "highlight": "Ardennes classic: high-speed sweep through Eau Rouge and Raidillon.",
+    },
+    {
+        "session_key": 9545,
+        "year": 2024,
+        "meeting_name": "British Grand Prix",
+        "circuit": "Silverstone",
+        "location": "Silverstone Circuit",
+        "country": "United Kingdom",
+        "date": "2024-07-07",
+        "total_laps": 52,
+        "winner": "Lewis Hamilton",
+        "highlight": "Emotional 9th Silverstone triumph in dynamic changing wet-to-dry conditions.",
+    },
+    {
+        "session_key": 9514,
+        "year": 2024,
+        "meeting_name": "Monaco Grand Prix",
+        "circuit": "Monaco",
+        "location": "Circuit de Monaco",
+        "country": "Monaco",
+        "date": "2024-05-26",
+        "total_laps": 78,
+        "winner": "Charles Leclerc",
+        "highlight": (
+            "Flawless precision around the streets of the Principality for historic home win."
+        ),
+    },
+    {
+        "session_key": 9633,
+        "year": 2024,
+        "meeting_name": "São Paulo Grand Prix",
+        "circuit": "Interlagos",
+        "location": "Autódromo José Carlos Pace",
+        "country": "Brazil",
+        "date": "2024-11-03",
+        "total_laps": 69,
+        "winner": "Max Verstappen",
+        "highlight": (
+            "Masterclass in torrential rain: Verstappen surges from 17th on the grid to victory."
+        ),
+    },
+]
+
+
+def _build_full_race_catalog() -> list[dict[str, Any]]:
+    """Build a comprehensive catalog of all Grand Prix races available."""
+    import glob
+
+    races: dict[int, dict[str, Any]] = {}
+
+    # Seed with featured entries for enriched commentary/highlights
+    for f in FEATURED_REPLAY_SESSIONS:
+        races[f["session_key"]] = dict(f)
+
+    # Ingest from all cached OpenF1 session files
+    cache_pattern = str(CACHE_DIR / "openf1" / "sessions_*.json")
+    for file_path in glob.glob(cache_pattern):
+        try:
+            with open(file_path, encoding="utf-8") as fp:
+                data = json.load(fp)
+            if isinstance(data, list):
+                for s in data:
+                    if not isinstance(s, dict) or s.get("is_cancelled") is True:
+                        continue
+                    if s.get("session_name") == "Race" or s.get("session_type") == "Race":
+                        sk = s.get("session_key")
+                        if not sk or sk in races:
+                            continue
+                        circuit = s.get("circuit_short_name", "Circuit")
+                        country = s.get("country_name", "Grand Prix")
+                        year = s.get("year", 2024)
+                        if year not in (2023, 2024, 2025, 2026):
+                            continue
+                        meeting_name = (
+                            s.get("meeting_name")
+                            or CIRCUIT_GP_NAMES.get(circuit)
+                            or (f"{country} Grand Prix" if country else f"{circuit} Grand Prix")
+                        )
+                        date_str = (s.get("date_start") or "")[:10]
+                        races[sk] = {
+                            "session_key": sk,
+                            "year": year,
+                            "meeting_name": meeting_name,
+                            "circuit": circuit,
+                            "location": s.get("location", circuit),
+                            "country": country,
+                            "date": date_str,
+                            "total_laps": 55,
+                            "winner": None,
+                            "highlight": (
+                                f"Official FIA Formula 1 World Championship GP at {circuit}."
+                            ),
+                        }
+        except Exception:
+            pass
+
+    # Sort races by year descending, then by date ascending
+    sorted_races = sorted(
+        races.values(),
+        key=lambda r: (-int(r.get("year") or 0), str(r.get("date") or "")),
+    )
+    return sorted_races
+
+
+@app.get("/api/replay/sessions")
+async def list_replay_sessions(year: int | None = None) -> dict[str, Any]:
+    """Catalog of Grand Prix races available to replay, browseable by year."""
+    all_races = _build_full_race_catalog()
+    available_years = sorted(
+        list(set(int(r["year"]) for r in all_races if r.get("year"))),
+        reverse=True,
+    )
+
+    catalog = all_races
+    if year is not None:
+        catalog = [r for r in catalog if r.get("year") == year]
+
+    enriched = []
+    for race in catalog:
+        sk = race["session_key"]
+        is_cached = SessionPack.exists(sk, SESSION_DIR)
+        is_active = state.replayer is not None and state.replayer.session_key == sk
+        enriched.append(
+            {
+                **race,
+                "cached": is_cached,
+                "active": is_active,
+            }
+        )
+
+    return {
+        "available": True,
+        "active_session_key": state.replayer.session_key if state.replayer else None,
+        "years": available_years,
+        "selected_year": year,
+        "total_races": len(enriched),
+        "sessions": enriched,
+    }
+
+
+@app.post("/api/replay/select")
+async def select_replay(req: SelectReplayRequest) -> dict[str, Any]:
+    """Switch the pit wall replay to a specific Grand Prix race."""
+    session_key = req.session_key
+    # Check if cached locally
+    if SessionPack.exists(session_key, SESSION_DIR):
+        success = await state._load_replay(session_key)
+        if success:
+            logger.info("switched to cached session %s", session_key)
+            return {
+                "available": True,
+                "switched": True,
+                "session_key": session_key,
+                "circuit": state.circuit,
+                "year": state.year,
+                "message": f"Loaded {state.circuit} {state.year} replay",
+            }
+    # Download and switch if not yet cached
+    success = await state._switch_replay(session_key)
+    if success:
+        return {
+            "available": True,
+            "switched": True,
+            "session_key": session_key,
+            "circuit": state.circuit,
+            "year": state.year,
+            "message": f"Downloaded and loaded {state.circuit} {state.year} replay",
+        }
+    return _unavailable(
+        "replay_load_failed",
+        session_key=session_key,
+        message="Session pack could not be loaded or downloaded.",
+    )
+
+
 @app.get("/api/strategies")
 async def strategies(
     driver_number: int | None = None, at: float | None = None
@@ -1337,58 +1427,6 @@ async def strategies(
     return report.to_dict()
 
 
-@app.get("/api/live/status")
-async def live_status() -> dict[str, Any]:
-    """What the live feeds are doing right now.
-
-    F1's own timing hub is free and unauthenticated, so it is connected
-    whenever the app is running; whether it is *carrying a session* is a
-    separate question, and it is answered here.
-    """
-    hub = state.livetiming
-    if hub is None:
-        return {
-            "available": False,
-            "mode": state.mode,
-            "hub_connected": False,
-            "hub_error": None,
-            "session": None,
-        }
-    session = hub.source.state.session
-    source_state = hub.source.state
-    return {
-        "available": True,
-        "mode": state.mode,
-        "hub_connected": hub.source.connected,
-        "hub_subscribed": hub.source.subscribed,
-        "hub_error": hub.source.last_error,
-        "session": {
-            "session_key": session.get("Key"),
-            "name": session.get("Name"),
-            "type": session.get("Type"),
-            "path": session.get("Path"),
-        }
-        if session
-        else None,
-        "drivers": len(
-            source_state.drivers or source_state.timing or source_state.cars
-        ),
-        "radio_calls": len(source_state.radio),
-        "weather_reports": len(source_state.weather),
-        "messages": len(source_state.messages),
-        # Diagnosis: which topics are actually arriving, so a silent feed is
-        # visible instead of looking like "no session is running".
-        "topics": dict(source_state.topics),
-        "frames_received": source_state.frames_received,
-        "bad_frames": source_state.bad_frames,
-        "last_frame_at": (
-            source_state.last_frame_at.isoformat()
-            if source_state.last_frame_at is not None
-            else None
-        ),
-    }
-
-
 @app.get("/api/weather")
 async def weather() -> dict[str, Any]:
     """The real weather over the track.
@@ -1427,33 +1465,6 @@ async def radio(limit: int = 30) -> dict[str, Any]:
     """
     if state.replayer is None:
         return _unavailable("no_replay_session_cached")
-
-    if state.mode == "LIVE":
-        rows = _optional(state.replayer, "recent_radio", limit) or []
-        drivers = (
-            state.livetiming.source.state.drivers if state.livetiming is not None else {}
-        )
-        calls: list[dict[str, Any]] = []
-        for row in rows:
-            number = row.get("driver_number")
-            meta = drivers.get(int(number), {}) if number is not None else {}
-            calls.append(
-                {
-                    "date": row.get("date"),
-                    "driver_number": number,
-                    "team": meta.get("team"),
-                    "text": row.get("text"),
-                    "recording_url": row.get("recording_url"),
-                    "duration": None,
-                }
-            )
-        return {
-            "available": bool(calls),
-            "source": "livetiming.team_radio" if calls else "unavailable",
-            "reason": "" if calls else "no_radio_feed",
-            "count": len(calls),
-            "messages": calls,
-        }
 
     messages = _raw_radio(SESSION_DIR / str(state.replayer.session_key))
     if not messages:
@@ -1525,59 +1536,8 @@ async def messages(limit: int = 12) -> dict[str, Any]:
         return _unavailable("no_replay_session_cached")
     return {
         "available": True,
-        "source": "openf1.race_control" if state.mode == "REPLAY" else "livetiming",
+        "source": "openf1.race_control",
         "messages": _recent_messages(limit),
-    }
-
-
-@app.get("/api/live/snapshot")
-async def live_snapshot() -> dict[str, Any]:
-    """One poll of the *live* OpenF1 session, for the whole field at once.
-
-    This issues a single date-windowed request per endpoint rather than one
-    request per driver, which is what keeps the free tier from rate-limiting
-    us (see :mod:`pitwall.realtime.live`).
-    """
-    if state.mode == "LIVE" and state.livetiming is not None:
-        snapshot = state.livetiming.source.snapshot()
-        source_name = "livetiming.hub"
-    else:
-        if state.client is None:
-            return _unavailable("openf1_unavailable")
-        source = OpenF1LiveSource(state.client, DEFAULT_REPLAY_SESSION)
-        snapshot = await source.poll()
-        source_name = "openf1"
-    if not snapshot.positions and not snapshot.telemetry:
-        return _unavailable(
-            "feed_has_no_positions" if source_name == "livetiming.hub" else "no_live_data",
-            source=source_name,
-        )
-    positions_by_driver = latest_per_driver(snapshot.positions)
-    telemetry_by_driver = latest_per_driver(snapshot.telemetry)
-    drivers_out = []
-    for number, row in sorted(positions_by_driver.items()):
-        tel = telemetry_by_driver.get(number, {})
-        drivers_out.append(
-            {
-                "driver_number": number,
-                "x": row.get("x"),
-                "y": row.get("y"),
-                "z": row.get("z"),
-                "date": row.get("date"),
-                "speed": tel.get("speed"),
-                "throttle": tel.get("throttle"),
-                "brake": tel.get("brake"),
-                "n_gear": tel.get("n_gear"),
-                "rpm": tel.get("rpm"),
-                "drs": tel.get("drs"),
-            }
-        )
-    return {
-        "available": True,
-        "source": source_name,
-        "timestamp": snapshot.timestamp.isoformat(),
-        "requests_per_tick": 0 if source_name == "livetiming.hub" else 2,
-        "drivers": drivers_out,
     }
 
 
@@ -1593,31 +1553,34 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
     return await answer_question(req, state)
 
 
-@app.websocket("/ws/live")
-async def live_websocket(websocket: WebSocket) -> None:
-    """Stream race frames to the browser.
+# ----------------------------------------------------------------------
+# Built frontend (SPA) static serving — registered strictly AFTER all /api/* routes
+# ----------------------------------------------------------------------
+WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
+if (WEB_DIST_DIR / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=str(WEB_DIST_DIR / "assets")), name="assets")
 
-    The tick loop owns the clock, so every connected client sees exactly the
-    same state and the replay is advanced once, not once per client.
-    """
-    await websocket.accept()
-    queue: asyncio.Queue[dict[str, Any]] | None = None
-    try:
-        if state.loop is None:
-            await websocket.send_json(_unavailable("no_replay_session_cached"))
-            return
 
-        queue = state.loop.subscribe()
-        state.loop.start()
-        while True:
-            message = await queue.get()
-            await websocket.send_json(message)
-    except (WebSocketDisconnect, RuntimeError):
-        pass
-    except Exception as exc:  # noqa: BLE001 - never kill the socket silently
-        logger.warning("websocket error: %s", exc)
-        with contextlib.suppress(Exception):
-            await websocket.send_json(_unavailable("websocket_error"))
-    finally:
-        if queue is not None and state.loop is not None:
-            state.loop.unsubscribe(queue)
+@app.get("/", include_in_schema=False)
+async def spa_root() -> FileResponse:
+    """Serve the built React SPA index.html at /."""
+    index_path = WEB_DIST_DIR / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(status_code=404, detail="Frontend build not found")
+    return FileResponse(index_path)
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def spa_fallback(full_path: str) -> FileResponse:
+    """Serve static files from web/dist or fall back to index.html for client routes."""
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    if WEB_DIST_DIR.is_dir():
+        dist_root = WEB_DIST_DIR.resolve()
+        candidate = (WEB_DIST_DIR / full_path).resolve()
+        if candidate.is_relative_to(dist_root) and candidate.is_file():
+            return FileResponse(candidate)
+    index_path = WEB_DIST_DIR / "index.html"
+    if index_path.is_file():
+        return FileResponse(index_path)
+    raise HTTPException(status_code=404, detail="Frontend build not found")

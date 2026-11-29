@@ -135,7 +135,11 @@ async def download_session(
     session_meta = sessions[0] if sessions else {}
     driver_rows = await client.get_drivers(session_key)
     if drivers is None:
-        drivers = [int(d["driver_number"]) for d in driver_rows]
+        drivers = [
+            int(d["driver_number"])
+            for d in driver_rows
+            if d.get("driver_number") is not None
+        ]
     if not drivers:
         raise RuntimeError(f"no drivers reported for session {session_key}")
 
@@ -145,8 +149,8 @@ async def download_session(
             np.savez_compressed(
                 directory / f"location_{number}.npz",
                 t=_timestamps(location),
-                x=np.array([float(r["x"]) for r in location], dtype=np.float64),
-                y=np.array([float(r["y"]) for r in location], dtype=np.float64),
+                x=np.array([float(r.get("x") or 0) for r in location], dtype=np.float64),
+                y=np.array([float(r.get("y") or 0) for r in location], dtype=np.float64),
                 z=np.array([float(r.get("z") or 0) for r in location], dtype=np.float64),
             )
         else:
@@ -157,12 +161,14 @@ async def download_session(
             np.savez_compressed(
                 directory / f"car_data_{number}.npz",
                 t=_timestamps(car_data),
-                speed=np.array([float(r["speed"]) for r in car_data], dtype=np.float32),
-                throttle=np.array([float(r["throttle"]) for r in car_data], dtype=np.float32),
-                brake=np.array([float(r["brake"]) for r in car_data], dtype=np.float32),
-                n_gear=np.array([int(r["n_gear"]) for r in car_data], dtype=np.int16),
-                rpm=np.array([float(r["rpm"]) for r in car_data], dtype=np.float32),
-                drs=np.array([int(r["drs"]) for r in car_data], dtype=np.int16),
+                speed=np.array([float(r.get("speed") or 0) for r in car_data], dtype=np.float32),
+                throttle=np.array(
+                    [float(r.get("throttle") or 0) for r in car_data], dtype=np.float32
+                ),
+                brake=np.array([float(r.get("brake") or 0) for r in car_data], dtype=np.float32),
+                n_gear=np.array([int(r.get("n_gear") or 0) for r in car_data], dtype=np.int16),
+                rpm=np.array([float(r.get("rpm") or 0) for r in car_data], dtype=np.float32),
+                drs=np.array([int(r.get("drs") or 0) for r in car_data], dtype=np.int16),
             )
 
     for name in _JSON_ENDPOINTS:

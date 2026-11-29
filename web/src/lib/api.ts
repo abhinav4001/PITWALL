@@ -6,7 +6,7 @@
  * render an honest "no data" state instead of a placeholder number.
  */
 
-export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? 'http://localhost:8000'
+export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? ''
 
 export interface Unavailable {
   available: false
@@ -136,6 +136,16 @@ export interface CurrentSession {
   status?: string
   reason?: string
   next_session?: Record<string, unknown>
+  upcoming_race?: {
+    session_key?: number
+    circuit_short_name: string
+    meeting_name?: string
+    session_name?: string
+    date_start: string
+    date_end?: string
+    year?: number
+    location?: string
+  }
 }
 
 export interface StrategyOption {
@@ -256,6 +266,7 @@ export interface ChatResponse {
 
 export interface DriverStanding {
   position: number
+  position_delta?: number
   driver_number: number
   code: string
   name: string
@@ -264,18 +275,64 @@ export interface DriverStanding {
   points: number
   wins: number
   podiums: number
+  gap_to_leader?: number
+  title_status?: 'clinched' | 'in_contention' | 'eliminated'
   title_probability: number
   scenario_summary: string
   required_results: string[]
+  is_champion?: boolean
 }
 
 export interface ConstructorStanding {
   position: number
+  position_delta?: number
   team_name: string
   team_logo_svg: string
   points: number
   wins: number
   podiums: number
+  gap_to_leader?: number
+  title_status?: 'clinched' | 'in_contention' | 'eliminated'
+  title_probability?: number
+  is_champion?: boolean
+}
+
+export interface ChampionshipHubResponse {
+  available: boolean
+  source: string
+  season: string
+  rounds_completed: number
+  total_rounds: number
+  rounds_remaining: number
+  sprints_remaining: number
+  max_driver_points_remaining: number
+  max_constructor_points_remaining: number
+  drivers: DriverStanding[]
+  constructors: ConstructorStanding[]
+}
+
+export interface ReplaySession {
+  session_key: number
+  year: number
+  meeting_name: string
+  circuit: string
+  location: string
+  country: string
+  date: string
+  total_laps: number
+  winner?: string
+  highlight?: string
+  cached: boolean
+  active: boolean
+}
+
+export interface ReplaySessionsResponse {
+  available: boolean
+  active_session_key: number | null
+  years?: number[]
+  selected_year?: number | null
+  total_races?: number
+  sessions: ReplaySession[]
 }
 
 async function getJson<T>(path: string): Promise<T | Unavailable> {
@@ -315,7 +372,332 @@ async function postJson<T>(path: string, body: unknown): Promise<T | Unavailable
   }
 }
 
+export interface NextRaceSession {
+  code: string
+  name: string
+  date_start: string
+}
+
+export interface NextRaceResponse {
+  available: boolean
+  source: string
+  status: 'upcoming' | 'weekend_in_progress' | 'off_season'
+  season: string | null
+  round: number | null
+  race_name: string | null
+  circuit_id: string | null
+  circuit_name: string | null
+  locality: string | null
+  country: string | null
+  date_start: string | null
+  next_session: NextRaceSession | null
+  sessions: NextRaceSession[]
+  specs: {
+    short_name: string
+    country: string
+    laps: number
+    lap_length_km: number
+    race_distance_km: number
+    corners: number
+    overtake_zones: string
+    lap_record: string | null
+    qualifying_record?: string | null
+    full_name?: string
+    location_detail?: string
+    lap_length_mi?: number
+    main_straight_km?: number
+    accent: string
+    svg_path: string
+    start_finish?: { x: number; y: number } | null
+    outline_points: { x: number; y: number }[] | null
+  }
+}
+
+export interface RaceWeekTrack {
+  viewBox: string
+  svg_path: string
+  start_finish: { x: number; y: number } | null
+  points_3d: { x: number; y: number; z: number }[]
+}
+
+export interface RaceWeekCurrentResponse extends Omit<NextRaceResponse, 'specs'> {
+  synced_at?: string | null
+  location_detail?: string | null
+  latest_completed_round?: number | null
+  latest_completed_name?: string | null
+  track: RaceWeekTrack
+  specs: NextRaceResponse['specs']
+}
+
+export interface CalendarRace {
+  season: string
+  round: string
+  raceName: string
+  date: string
+  time?: string
+  Circuit: {
+    circuitId: string
+    circuitName: string
+    Location: {
+      locality: string
+      country: string
+    }
+  }
+}
+
+export interface CalendarResponse {
+  available: boolean
+  source: string
+  year: string | null
+  races: CalendarRace[]
+}
+
+export interface TelemetrySessionInfo {
+  session_key: number
+  session_name: string
+  session_type: string
+  date_start: string
+  date_end: string
+}
+
+export interface TelemetryWeekend {
+  meeting_key: number
+  meeting_name: string
+  circuit_short_name: string
+  country_name: string
+  location: string
+  year: number
+  date_start: string
+  sessions: TelemetrySessionInfo[]
+}
+
+export interface TelemetryWeekendsResponse {
+  available: boolean
+  source: string
+  year: number
+  years: number[]
+  weekends: TelemetryWeekend[]
+}
+
+export interface TelemetryLap {
+  lap_number: number
+  date_start: string | null
+  date_end: string | null
+  lap_duration: number | null
+  s1: number | null
+  s2: number | null
+  s3: number | null
+  s1_status: 'purple' | 'green' | 'yellow' | null
+  s2_status: 'purple' | 'green' | 'yellow' | null
+  s3_status: 'purple' | 'green' | 'yellow' | null
+  is_pit_out_lap: boolean
+  st_speed: number | null
+}
+
+export interface TelemetryDriver {
+  driver_number: number
+  code: string
+  full_name: string
+  team_name: string
+  team_colour: string
+  position: number
+  gap_to_leader: number | string | null
+  interval: number | string | null
+  best_lap_s: number | null
+  best_lap_obj: TelemetryLap | null
+  last_lap_s: number | null
+  laps_completed: number
+  laps: TelemetryLap[]
+}
+
+export interface TelemetrySummaryResponse {
+  available: boolean
+  source: string
+  session: Record<string, unknown>
+  overall_best: {
+    lap_s: number | null
+    s1: number | null
+    s2: number | null
+    s3: number | null
+  }
+  weather: {
+    air_temperature: number | null
+    track_temperature: number | null
+    humidity: number | null
+    wind_speed: number | null
+    rainfall: number | null
+  } | null
+  drivers: TelemetryDriver[]
+}
+
+export interface CarDataSample {
+  t: number
+  speed: number
+  throttle: number
+  brake: number
+  gear: number
+  rpm: number
+  drs: number | null
+}
+
+export interface CarDataResponse {
+  available: boolean
+  source: string
+  session_key: number
+  driver_number: number
+  has_drs: boolean
+  sample_count: number
+  samples: CarDataSample[]
+}
+
+export interface StintLapPoint {
+  lap_number: number
+  lap_duration: number
+  tyre_age: number
+  is_pit_out_lap: boolean
+}
+
+export interface StintInfo {
+  stint_number: number
+  compound: string
+  lap_start: number
+  lap_end: number
+  total_laps: number
+  tyre_age_at_start: number
+  is_fresh: boolean
+  avg_pace_s: number | null
+  best_pace_s: number | null
+  deg_s_per_lap: number | null
+  laps: StintLapPoint[]
+}
+
+export interface PitStopInfo {
+  lap_number: number
+  pit_duration: number | null
+  stop_duration: number | null
+}
+
+export interface StrategyDriverRow {
+  driver_number: number
+  code: string
+  full_name: string
+  team_name: string
+  team_colour: string
+  position: number
+  stints: StintInfo[]
+  pit_stops: PitStopInfo[]
+}
+
+export interface SessionStrategyResponse {
+  available: boolean
+  source: string
+  session_key: number
+  max_lap: number
+  drivers: StrategyDriverRow[]
+}
+
+export interface CommsRadioClip {
+  id: string
+  date: string | null
+  driver_number: number | null
+  code: string
+  full_name: string
+  team_name: string
+  team_colour: string
+  headshot_url: string | null
+  recording_url: string | null
+}
+
+export interface CommsRaceControlItem {
+  id: string
+  date: string | null
+  lap_number: number | null
+  category: string | null
+  flag: string | null
+  scope: string | null
+  sector: number | null
+  driver_number: number | null
+  message: string
+  event_type:
+    | 'GREEN'
+    | 'YELLOW'
+    | 'DOUBLE_YELLOW'
+    | 'RED'
+    | 'SAFETY_CAR'
+    | 'VSC'
+    | 'BLUE'
+    | 'CHECKERED'
+    | 'PENALTY'
+    | 'INVESTIGATION'
+    | 'TRACK_LIMITS'
+    | 'INFO'
+  filter_group: 'flags_sc' | 'investigations' | 'track_limits' | 'other'
+}
+
+export interface SessionCommsResponse {
+  available: boolean
+  source: string
+  session: Record<string, unknown>
+  drivers: {
+    driver_number: number
+    code: string
+    full_name: string
+    team_name: string
+    team_colour: string
+  }[]
+  flag_banner: { status: string; message: string }
+  radio: CommsRadioClip[]
+  race_control: CommsRaceControlItem[]
+}
+
+export interface PaddockBriefResponse {
+  available: boolean
+  source: string
+  latest_completed_gp: {
+    round: number
+    season: string
+    race_name: string
+    circuit_name: string
+    date: string
+    winner: string
+    winner_team?: string
+    p2: string | null
+    p3: string | null
+    fastest_lap: string | null
+  } | null
+  calendar_strip: {
+    round: number
+    race_name: string
+    short_name: string
+    country: string
+    date: string
+    status: 'DONE' | 'LIVE' | 'NEXT' | 'UPCOMING'
+    winner: string | null
+  }[]
+}
+
 export const api = {
+  paddockBrief: () => getJson<PaddockBriefResponse>('/api/paddock-brief'),
+  telemetryWeekends: (year?: number) =>
+    getJson<TelemetryWeekendsResponse>(`/api/telemetry/weekends${year ? `?year=${year}` : ''}`),
+  telemetrySessionSummary: (sessionKey: number) =>
+    getJson<TelemetrySummaryResponse>(`/api/telemetry/session/${sessionKey}/summary`),
+  telemetrySessionStrategy: (sessionKey: number) =>
+    getJson<SessionStrategyResponse>(`/api/telemetry/session/${sessionKey}/strategy`),
+  telemetrySessionComms: (sessionKey: number) =>
+    getJson<SessionCommsResponse>(`/api/telemetry/session/${sessionKey}/comms`),
+  telemetryCarData: (sessionKey: number, driverNumber: number, dateStart: string, dateEnd: string) => {
+    const params = new URLSearchParams({
+      driver_number: String(driverNumber),
+      date_start: dateStart,
+      date_end: dateEnd,
+    })
+    return getJson<CarDataResponse>(`/api/telemetry/session/${sessionKey}/car-data?${params.toString()}`)
+  },
+  nextRace: () => getJson<NextRaceResponse>('/api/next-race'),
+  raceWeekCurrent: () => getJson<RaceWeekCurrentResponse>('/api/race-week/current'),
+  calendar: (year?: number | string) =>
+    getJson<CalendarResponse>(`/api/calendar${year ? `?year=${encodeURIComponent(String(year))}` : ''}`),
   currentSession: () => getJson<CurrentSession>('/api/sessions/current'),
   outline: (circuit: string, year?: number) =>
     getJson<CircuitOutline>(
@@ -336,6 +718,10 @@ export const api = {
   radio: () => getJson<RadioReport>('/api/radio'),
   messages: () => getJson<{ available: boolean; messages: { date: string | null; message: string; lap_number: number | null }[] }>('/api/messages'),
   drivers: () => getJson<{ available: boolean; drivers: Record<string, unknown>[] }>('/api/drivers'),
+  championshipHub: (year?: number | string) =>
+    getJson<ChampionshipHubResponse>(
+      `/api/championship/hub${year ? `?year=${encodeURIComponent(String(year))}` : ''}`,
+    ),
   driverStandings: () => getJson<DriverStanding[]>('/api/championship/drivers'),
   constructorStandings: () => getJson<ConstructorStanding[]>('/api/championship/constructors'),
   replayControl: (action: string, speed?: number, at?: number) => {
@@ -344,6 +730,14 @@ export const api = {
     if (at !== undefined) params.set('at', String(at))
     return getJson<Record<string, unknown>>(`/api/replay/control?${params.toString()}`)
   },
+  replaySessions: (year?: number) =>
+    getJson<ReplaySessionsResponse>(
+      `/api/replay/sessions${year ? `?year=${year}` : ''}`,
+    ),
+  selectReplay: (sessionKey: number) =>
+    postJson<{ available: boolean; switched: boolean; session_key: number; message: string }>('/api/replay/select', {
+      session_key: sessionKey,
+    }),
   chat: (query: string, driverNumber?: number) =>
     postJson<ChatResponse>('/api/chat', {
       query,

@@ -1,0 +1,590 @@
+import React, { useEffect, useState } from 'react'
+import {
+  api,
+  isUnavailable,
+  type ChampionshipHubResponse,
+  type ConstructorStanding,
+  type DriverStanding,
+} from '../lib/api'
+import { getTeamToken } from '../lib/teams'
+import { TeamLogo } from './TeamLogo'
+import { BracketPanel } from './ui/BracketPanel'
+import { ChamferButton } from './ui/ChamferButton'
+import { ContourBackdrop } from './ui/ContourBackdrop'
+import { IconTrophy } from './ui/Icons'
+import { ErrorState, Skeleton } from './ui/Primitives'
+
+type StandingsTab = 'drivers' | 'constructors' | 'split'
+
+function DeltaCell({ delta }: { delta?: number }) {
+  const val = delta ?? 0
+  if (val > 0) {
+    return (
+      <span className="font-sans text-xs font-medium text-emerald-400 tabular-nums">
+        +{val}
+      </span>
+    )
+  }
+  if (val < 0) {
+    return (
+      <span className="font-sans text-xs font-medium text-red-400 tabular-nums">
+        {val}
+      </span>
+    )
+  }
+  return <span className="text-xs text-[rgb(255_255_255/0.35)] tabular-nums">—</span>
+}
+
+function TitleStatusBadge({
+  status,
+  probability,
+  championLabel = '2026 CHAMPION',
+}: {
+  status?: 'clinched' | 'in_contention' | 'eliminated'
+  probability?: number
+  championLabel?: string
+}) {
+  if (status === 'clinched') {
+    return (
+      <span className="pw-gold-shimmer inline-flex items-center gap-1.5 px-2.5 py-0.5 border border-[#D4AF37]/70 bg-[#D4AF37]/15 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#F5D061] tabular-nums">
+        <IconTrophy className="w-3 h-3 text-[#D4AF37]" />
+        <span>{championLabel}</span>
+      </span>
+    )
+  }
+  if (status === 'eliminated') {
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 border border-[#2a2d36] bg-[#1b1d24] text-[11px] font-medium uppercase tracking-[0.1em] text-[rgb(255_255_255/0.4)] tabular-nums">
+        ELIMINATED · 0%
+      </span>
+    )
+  }
+  const pct = probability ?? 0
+  return (
+    <div className="inline-flex items-center gap-2.5">
+      <div className="w-16 h-1.5 bg-[#1b1d24] overflow-hidden">
+        <div
+          className="h-full bg-[#02d2e3]"
+          style={{ width: `${Math.min(100, Math.max(3, pct))}%` }}
+        />
+      </div>
+      <span className="text-xs font-medium text-white tabular-nums">
+        {pct.toFixed(1)}%
+      </span>
+    </div>
+  )
+}
+
+function LeaderSpotlight({
+  title,
+  championBadge,
+  name,
+  subtitle,
+  points,
+  wins,
+  leadMargin,
+  teamName,
+  teamLogoKey,
+  isClinched,
+  driverNumber,
+}: {
+  title: string
+  championBadge: string
+  name: string
+  subtitle: string
+  points: number
+  wins: number
+  leadMargin: number
+  teamName: string
+  teamLogoKey: string
+  isClinched: boolean
+  driverNumber?: number
+}) {
+  const team = getTeamToken(teamName)
+  return (
+    <BracketPanel
+      variant="dark"
+      bracketColor={isClinched ? '#D4AF37' : '#02d2e3'}
+      className={`p-6 border ${
+        isClinched
+          ? 'pw-gold-shimmer border-[#9E7B23]/70 bg-gradient-to-br from-[#0e0f14] via-[#15130d] to-[#0e0f14]'
+          : 'border-[#2a2d36]'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span
+              className={`inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] ${
+                isClinched ? 'text-[#F5D061]' : 'text-[#02d2e3]'
+              }`}
+            >
+              <IconTrophy className={`w-3.5 h-3.5 ${isClinched ? 'text-[#D4AF37]' : ''}`} />
+              <span>{isClinched ? championBadge : title}</span>
+            </span>
+            <span
+              className={`px-2 py-0.5 border text-[10px] font-bold uppercase tracking-[0.12em] ${
+                isClinched
+                  ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#F5D061]'
+                  : 'bg-[#1b1d24] border-[#2a2d36] text-white'
+              }`}
+            >
+              P1
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span
+              className="w-1 h-10 shrink-0"
+              style={{ backgroundColor: team.color }}
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2.5">
+                <h3 className="font-display text-2xl sm:text-3xl font-bold uppercase text-white truncate">
+                  {name}
+                </h3>
+                {driverNumber ? (
+                  <span className="text-xs font-medium text-[#b6c1c8] tabular-nums">
+                    #{driverNumber}
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-xs uppercase tracking-[0.1em] text-[#b6c1c8] truncate">
+                {subtitle}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <TeamLogo teamKey={teamLogoKey} className="w-10 h-10 shrink-0" />
+      </div>
+
+      <dl className="grid grid-cols-3 gap-4 mt-5 pt-4 border-t border-[#2a2d36]">
+        <div>
+          <dt className="text-[10px] uppercase tracking-[0.12em] text-[#b6c1c8]">POINTS</dt>
+          <dd className="font-display text-3xl font-bold text-white tabular-nums mt-0.5">
+            {points}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-[10px] uppercase tracking-[0.12em] text-[#b6c1c8]">WINS</dt>
+          <dd className="font-display text-3xl font-bold text-white tabular-nums mt-0.5">
+            {wins}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-[10px] uppercase tracking-[0.12em] text-[#b6c1c8]">LEAD</dt>
+          <dd
+            className={`font-display text-3xl font-bold tabular-nums mt-0.5 ${
+              isClinched ? 'text-[#F5D061]' : 'text-[#02d2e3]'
+            }`}
+          >
+            +{leadMargin}
+          </dd>
+        </div>
+      </dl>
+    </BracketPanel>
+  )
+}
+
+function DriversTable({
+  drivers,
+  maxRemaining,
+  season,
+}: {
+  drivers: DriverStanding[]
+  maxRemaining: number
+  season: string
+}) {
+  return (
+    <BracketPanel variant="dark" className="border border-[#2a2d36] overflow-hidden">
+      <div className="px-5 py-4 border-b border-[#2a2d36] flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+            DRIVERS&apos; STANDINGS
+          </h2>
+          <p className="text-[11px] uppercase tracking-[0.12em] text-[#b6c1c8]">
+            MAX REMAINING POINTS: <span className="text-[#02d2e3] tabular-nums">{maxRemaining}</span>
+          </p>
+        </div>
+        <span
+          title="Computed from live standings, remaining GP & Sprint weekends, and weighted Monte-Carlo simulations."
+          className="text-[11px] uppercase tracking-[0.1em] text-[#b6c1c8] border-b border-dotted border-[#2a2d36] cursor-help"
+        >
+          PROBABILITY MODEL
+        </span>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="border-b border-[#2a2d36] bg-[#1b1d24]/70 text-[10px] font-medium uppercase tracking-[0.14em] text-[#b6c1c8]">
+              <th className="py-3 pl-4 pr-2 w-12">POS</th>
+              <th className="py-3 px-2 w-12">TREND</th>
+              <th className="py-3 px-3">DRIVER</th>
+              <th className="py-3 px-3 hidden sm:table-cell">TEAM</th>
+              <th className="py-3 px-3 text-right">WINS</th>
+              <th className="py-3 px-3 text-right">GAP</th>
+              <th className="py-3 px-3 text-right">PTS</th>
+              <th className="py-3 pl-3 pr-4 text-right">TITLE CHANCE</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#2a2d36] text-sm">
+            {drivers.map((d) => {
+              const team = getTeamToken(d.team)
+              const isLeader = d.position === 1
+              return (
+                <tr
+                  key={`${d.position}-${d.code}`}
+                  className={`transition-colors hover:bg-[#1b1d24]/60 ${
+                    d.is_champion
+                      ? 'pw-gold-shimmer bg-[#D4AF37]/[0.07]'
+                      : isLeader
+                        ? 'bg-[#1b1d24]/40'
+                        : ''
+                  }`}
+                >
+                  <td className="py-3 pl-4 pr-2 font-display text-base font-bold tabular-nums">
+                    <span
+                      className={
+                        d.is_champion
+                          ? 'text-[#F5D061]'
+                          : isLeader
+                            ? 'text-[#02d2e3]'
+                            : 'text-white'
+                      }
+                    >
+                      {String(d.position).padStart(2, '0')}
+                    </span>
+                  </td>
+                  <td className="py-3 px-2">
+                    <DeltaCell delta={d.position_delta} />
+                  </td>
+                  <td className="py-3 px-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-1 h-5 shrink-0"
+                        style={{ backgroundColor: team.color }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-xs text-[#b6c1c8] w-6 tabular-nums">
+                        {d.driver_number || '—'}
+                      </span>
+                      <div className="min-w-0">
+                        <span className="font-medium text-white truncate block">
+                          {d.name}
+                        </span>
+                        <span className="text-[11px] uppercase tracking-[0.08em] text-[#b6c1c8] sm:hidden">
+                          {d.team}
+                        </span>
+                      </div>
+                      {d.is_champion && (
+                        <IconTrophy className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+                      )}
+                    </div>
+                  </td>
+                  <td className="py-3 px-3 text-xs uppercase tracking-[0.08em] text-[#b6c1c8] hidden sm:table-cell">
+                    {d.team}
+                  </td>
+                  <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums">
+                    {d.wins}
+                  </td>
+                  <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums">
+                    {isLeader ? 'LEADER' : `-${d.gap_to_leader ?? 0}`}
+                  </td>
+                  <td className="py-3 px-3 text-right font-display text-lg font-bold text-white tabular-nums">
+                    {d.points}
+                  </td>
+                  <td className="py-3 pl-3 pr-4 text-right">
+                    <TitleStatusBadge
+                      status={d.title_status}
+                      probability={d.title_probability}
+                      championLabel={`${season} WORLD CHAMPION`}
+                    />
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </BracketPanel>
+  )
+}
+
+function ConstructorsTable({
+  constructors,
+  maxRemaining,
+  season,
+}: {
+  constructors: ConstructorStanding[]
+  maxRemaining: number
+  season: string
+}) {
+  return (
+    <BracketPanel variant="dark" className="border border-[#2a2d36] overflow-hidden">
+      <div className="px-5 py-4 border-b border-[#2a2d36] flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+            CONSTRUCTORS&apos; STANDINGS
+          </h2>
+          <p className="text-[11px] uppercase tracking-[0.12em] text-[#b6c1c8]">
+            MAX REMAINING POINTS: <span className="text-[#02d2e3] tabular-nums">{maxRemaining}</span>
+          </p>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="border-b border-[#2a2d36] bg-[#1b1d24]/70 text-[10px] font-medium uppercase tracking-[0.14em] text-[#b6c1c8]">
+              <th className="py-3 pl-4 pr-2 w-12">POS</th>
+              <th className="py-3 px-2 w-12">TREND</th>
+              <th className="py-3 px-3">CONSTRUCTOR</th>
+              <th className="py-3 px-3 text-right">WINS</th>
+              <th className="py-3 px-3 text-right">GAP</th>
+              <th className="py-3 px-3 text-right">PTS</th>
+              <th className="py-3 pl-3 pr-4 text-right">TITLE CHANCE</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#2a2d36] text-sm">
+            {constructors.map((c) => {
+              const team = getTeamToken(c.team_name)
+              const isLeader = c.position === 1
+              return (
+                <tr
+                  key={`${c.position}-${c.team_name}`}
+                  className={`transition-colors hover:bg-[#1b1d24]/60 ${
+                    c.is_champion
+                      ? 'pw-gold-shimmer bg-[#D4AF37]/[0.07]'
+                      : isLeader
+                        ? 'bg-[#1b1d24]/40'
+                        : ''
+                  }`}
+                >
+                  <td className="py-3 pl-4 pr-2 font-display text-base font-bold tabular-nums">
+                    <span
+                      className={
+                        c.is_champion
+                          ? 'text-[#F5D061]'
+                          : isLeader
+                            ? 'text-[#02d2e3]'
+                            : 'text-white'
+                      }
+                    >
+                      {String(c.position).padStart(2, '0')}
+                    </span>
+                  </td>
+                  <td className="py-3 px-2">
+                    <DeltaCell delta={c.position_delta} />
+                  </td>
+                  <td className="py-3 px-3">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="w-1 h-5 shrink-0"
+                        style={{ backgroundColor: team.color }}
+                        aria-hidden="true"
+                      />
+                      <TeamLogo teamKey={c.team_logo_svg} className="w-6 h-6 shrink-0" />
+                      <span className="font-medium text-white">{c.team_name}</span>
+                      {c.is_champion && (
+                        <IconTrophy className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+                      )}
+                    </div>
+                  </td>
+                  <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums">
+                    {c.wins}
+                  </td>
+                  <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums">
+                    {isLeader ? 'LEADER' : `-${c.gap_to_leader ?? 0}`}
+                  </td>
+                  <td className="py-3 px-3 text-right font-display text-lg font-bold text-white tabular-nums">
+                    {c.points}
+                  </td>
+                  <td className="py-3 pl-3 pr-4 text-right">
+                    <TitleStatusBadge
+                      status={c.title_status}
+                      probability={c.title_probability}
+                      championLabel={`${season} CONSTRUCTORS' CHAMPION`}
+                    />
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </BracketPanel>
+  )
+}
+
+export function ChampionshipHub() {
+  const [hub, setHub] = useState<ChampionshipHubResponse | null>(null)
+  const [tab, setTab] = useState<StandingsTab>('drivers')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = async () => {
+    setLoading(true)
+    setError(null)
+    const data = await api.championshipHub()
+    if (isUnavailable(data)) {
+      setError(data.reason)
+      setLoading(false)
+      return
+    }
+    setHub(data)
+    setLoading(false)
+  }
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  if (loading) {
+    return (
+      <div className="bg-[#090a0b] min-h-screen max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <Skeleton className="h-44" />
+          <Skeleton className="h-44" />
+        </div>
+        <Skeleton className="h-96" />
+      </div>
+    )
+  }
+
+  if (error || !hub) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
+        <ErrorState
+          title="Could not load championship standings"
+          reason={error ?? 'standings_unavailable'}
+          onRetry={load}
+        />
+      </div>
+    )
+  }
+
+  const p1Driver = hub.drivers[0]
+  const p2Driver = hub.drivers[1]
+  const p1Constructor = hub.constructors[0]
+  const p2Constructor = hub.constructors[1]
+
+  return (
+    <div className="bg-[#090a0b] text-white min-h-screen animate-fadeIn">
+      {/* Light Editorial Header with ContourBackdrop */}
+      <div className="relative overflow-hidden bg-[#f7fafb] text-[#090a0b] border-b border-[#dfe5e9]">
+        <ContourBackdrop tone="light" />
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-12 flex flex-wrap items-end justify-between gap-6">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-xs uppercase tracking-[0.14em] text-[rgb(9_10_11/0.6)]">
+              <span className="w-2 h-2 bg-[#02d2e3]" aria-hidden="true" />
+              <span className="tabular-nums">
+                SEASON_{hub.season} · ROUND {hub.rounds_completed} OF {hub.total_rounds}
+              </span>
+            </div>
+            <h1 className="font-display text-5xl sm:text-6xl font-bold uppercase leading-[0.95] tracking-tight text-[#090a0b]">
+              CHAMPIONSHIP STANDINGS<span className="text-[#02d2e3]">.</span>
+            </h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'drivers', label: `DRIVERS (${hub.drivers.length})` },
+                { id: 'constructors', label: `CONSTRUCTORS (${hub.constructors.length})` },
+                { id: 'split', label: 'SPLIT VIEW' },
+              ] as const
+            ).map((opt) => (
+              <ChamferButton
+                key={opt.id}
+                size="sm"
+                variant={tab === opt.id ? 'solid' : 'hollow'}
+                showArrow={false}
+                onClick={() => setTab(opt.id)}
+                className={tab === opt.id ? '' : '!text-[#090a0b]'}
+              >
+                {opt.label}
+              </ChamferButton>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Dark Pit-Wall Standings Content */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+        {(p1Driver || p1Constructor) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {p1Driver && (
+              <LeaderSpotlight
+                title="DRIVERS' LEADER"
+                championBadge={`${hub.season} WORLD CHAMPION`}
+                name={p1Driver.name}
+                subtitle={p1Driver.team}
+                points={p1Driver.points}
+                wins={p1Driver.wins}
+                leadMargin={p2Driver ? p1Driver.points - p2Driver.points : p1Driver.points}
+                teamName={p1Driver.team}
+                teamLogoKey={p1Driver.team_logo_svg}
+                isClinched={Boolean(p1Driver.is_champion)}
+                driverNumber={p1Driver.driver_number}
+              />
+            )}
+            {p1Constructor && (
+              <LeaderSpotlight
+                title="CONSTRUCTORS' LEADER"
+                championBadge={`${hub.season} CONSTRUCTORS' CHAMPION`}
+                name={p1Constructor.team_name}
+                subtitle={`${hub.season} CONSTRUCTORS' CHAMPIONSHIP`}
+                points={p1Constructor.points}
+                wins={p1Constructor.wins}
+                leadMargin={
+                  p2Constructor
+                    ? p1Constructor.points - p2Constructor.points
+                    : p1Constructor.points
+                }
+                teamName={p1Constructor.team_name}
+                teamLogoKey={p1Constructor.team_logo_svg}
+                isClinched={Boolean(p1Constructor.is_champion)}
+              />
+            )}
+          </div>
+        )}
+
+        {tab === 'drivers' && (
+          <DriversTable
+            drivers={hub.drivers}
+            maxRemaining={hub.max_driver_points_remaining}
+            season={hub.season}
+          />
+        )}
+        {tab === 'constructors' && (
+          <ConstructorsTable
+            constructors={hub.constructors}
+            maxRemaining={hub.max_constructor_points_remaining}
+            season={hub.season}
+          />
+        )}
+        {tab === 'split' && (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <div className="xl:col-span-7">
+              <DriversTable
+                drivers={hub.drivers}
+                maxRemaining={hub.max_driver_points_remaining}
+                season={hub.season}
+              />
+            </div>
+            <div className="xl:col-span-5">
+              <ConstructorsTable
+                constructors={hub.constructors}
+                maxRemaining={hub.max_constructor_points_remaining}
+                season={hub.season}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
