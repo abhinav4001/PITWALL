@@ -107,7 +107,13 @@ function StintPaceChart({ stint, color }: { stint: StintInfo; color: string }) {
         {cleanLaps.map((l) => {
           const x = ((l.lap_number - minLap) / lapSpan) * 380 + 10
           const y = 100 - ((l.lap_duration - minD) / span) * 80 - 10
-          return <circle key={l.lap_number} cx={x} cy={y} r="2.5" fill={color} />
+          return (
+            <circle key={l.lap_number} cx={x} cy={y} r="3" fill={color}>
+              <title>
+                {`L${l.lap_number} · ${formatLapTime(l.lap_duration)} · Tyre Age ${l.tyre_age}L`}
+              </title>
+            </circle>
+          )
         })}
       </svg>
     </div>
@@ -123,28 +129,34 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
     stint: StintInfo
   } | null>(null)
 
-  const load = async () => {
-    setLoading(true)
-    setError(null)
-    const res = await api.telemetrySessionStrategy(sessionKey)
-    if (isUnavailable(res)) {
-      setError(res.reason)
-      setLoading(false)
-      return
-    }
-    setData(res)
-    const firstWithStints = res.drivers.find((d) => d.stints.length > 0)
-    if (firstWithStints) {
-      setSelected({ driver: firstWithStints, stint: firstWithStints.stints[0] })
-    } else {
-      setSelected(null)
-    }
-    setLoading(false)
-  }
+  const [retryNonce, setRetryNonce] = useState(0)
 
   useEffect(() => {
-    load()
-  }, [sessionKey])
+    let cancelled = false
+    const run = async () => {
+      setLoading(true)
+      setError(null)
+      const res = await api.telemetrySessionStrategy(sessionKey)
+      if (cancelled) return
+      if (isUnavailable(res)) {
+        setError(res.reason)
+        setLoading(false)
+        return
+      }
+      setData(res)
+      const firstWithStints = res.drivers.find((d) => d.stints.length > 0)
+      if (firstWithStints) {
+        setSelected({ driver: firstWithStints, stint: firstWithStints.stints[0] })
+      } else {
+        setSelected(null)
+      }
+      setLoading(false)
+    }
+    run()
+    return () => {
+      cancelled = true
+    }
+  }, [sessionKey, retryNonce])
 
   if (loading) {
     return <Skeleton className="h-96 rounded-xl" />
@@ -155,7 +167,7 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
       <ErrorState
         title="Could not load tyre strategy"
         reason={error}
-        onRetry={load}
+        onRetry={() => setRetryNonce((n) => n + 1)}
       />
     )
   }
@@ -265,12 +277,12 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
                     })}
 
                     {/* Pit Stop Markers */}
-                    {drv.pit_stops.map((pit) => {
+                    {drv.pit_stops.map((pit, idx) => {
                       const pct = (pit.lap_number / maxLap) * 100
                       return (
                         <div
-                          key={`pit-${pit.lap_number}`}
-                          title={`Pit Lap ${pit.lap_number}${pit.pit_duration ? ` (${pit.pit_duration.toFixed(1)}s)` : ''}`}
+                          key={`pit-${drv.driver_number}-${pit.lap_number}-${idx}`}
+                          title={`Pit Lap ${pit.lap_number}${pit.stop_duration != null ? ` · Stop ${pit.stop_duration.toFixed(1)}s` : ''}${pit.pit_duration != null ? ` · Lane ${pit.pit_duration.toFixed(1)}s` : ''}`}
                           style={{ left: `${pct}%` }}
                           className="absolute top-0 bottom-0 w-0.5 bg-white/85 z-20 pointer-events-none"
                         />
@@ -327,9 +339,14 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
                   </dd>
                 </div>
                 <div className="border border-[#2a2d36] bg-[#1b1d24] p-2.5">
-                  <dt className="text-[10px] uppercase tracking-[0.1em] text-[#b6c1c8]">AVG PACE</dt>
+                  <dt className="text-[10px] uppercase tracking-[0.1em] text-[#b6c1c8]">AVG / BEST PACE</dt>
                   <dd className="font-medium text-[#02d2e3] mt-0.5 tabular-nums">
                     {formatLapTime(selected.stint.avg_pace_s)}
+                    {selected.stint.best_pace_s != null && (
+                      <span className="text-[11px] text-[#b6c1c8] ml-1.5">
+                        ({formatLapTime(selected.stint.best_pace_s)})
+                      </span>
+                    )}
                   </dd>
                 </div>
                 <div className="border border-[#2a2d36] bg-[#1b1d24] p-2.5">
@@ -346,10 +363,11 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
                 <div className="space-y-1.5 pt-2 border-t border-[#2a2d36]">
                   <p className="text-[10px] uppercase tracking-[0.12em] text-[#b6c1c8]">PIT STOPS</p>
                   <div className="flex flex-wrap gap-2">
-                    {selected.driver.pit_stops.map((pit) => (
-                      <Badge key={pit.lap_number} variant="neutral">
+                    {selected.driver.pit_stops.map((pit, idx) => (
+                      <Badge key={`pit-badge-${selected.driver.driver_number}-${pit.lap_number}-${idx}`} variant="neutral">
                         L{pit.lap_number}
-                        {pit.pit_duration ? ` · ${pit.pit_duration.toFixed(1)}s` : ''}
+                        {pit.stop_duration != null ? ` · Stop ${pit.stop_duration.toFixed(1)}s` : ''}
+                        {pit.pit_duration != null ? ` · Lane ${pit.pit_duration.toFixed(1)}s` : ''}
                       </Badge>
                     ))}
                   </div>

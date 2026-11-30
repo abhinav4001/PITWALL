@@ -59,6 +59,11 @@ export function Masthead({
     'PADDOCK'
   const avatarUrl =
     profile?.avatar_url ?? (user?.user_metadata?.avatar_url as string | undefined) ?? null
+  const [avatarFailed, setAvatarFailed] = useState(false)
+
+  useEffect(() => {
+    setAvatarFailed(false)
+  }, [avatarUrl])
   const initials = displayName
     .split(/\s+/)
     .filter(Boolean)
@@ -157,17 +162,21 @@ export function Masthead({
                         : 'border-[#2a2d36] bg-[#0e0f14] text-white hover:border-[#02d2e3]'
                     }`}
                   >
-                    {avatarUrl ? (
-                      <img
-                        src={avatarUrl}
-                        alt=""
-                        className="w-5 h-5 rounded-full object-cover"
-                      />
-                    ) : (
-                      <span className="w-5 h-5 bg-[#02d2e3] text-[#090a0b] font-bold text-[10px] flex items-center justify-center">
-                        {initials}
-                      </span>
-                    )}
+                    <span className="w-5 h-5 rounded-full overflow-hidden shrink-0 bg-[#0d1117] flex items-center justify-center">
+                      {avatarUrl && !avatarFailed ? (
+                        <img
+                          src={avatarUrl}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          onError={() => setAvatarFailed(true)}
+                          className="h-full w-full object-cover rounded-full"
+                        />
+                      ) : (
+                        <span className="h-full w-full rounded-full bg-[#0d1117] text-[#02d2e3] font-bold text-[10px] flex items-center justify-center leading-none">
+                          {initials}
+                        </span>
+                      )}
+                    </span>
                     <span className="hidden sm:inline max-w-[110px] truncate">{displayName}</span>
                   </button>
 

@@ -1,0 +1,23 @@
+.shiny-text {
+  display: inline-block;
+  padding: 0.04em 0.06em;
+  margin: -0.04em -0.06em;
+  color: var(--shiny-base-color, #0b131b);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-repeat: no-repeat;
+  will-change: background-position;
+}
+
+.shiny-text--glow {
+  filter: drop-shadow(0 0 12px var(--shiny-glow-color, rgba(2, 210, 227, 0.15)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shiny-text {
+    background-image: none !important;
+    -webkit-text-fill-color: currentColor;
+    will-change: auto;
+  }
+}

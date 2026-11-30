@@ -92,3 +92,105 @@ def test_chat_answers_differ_per_query_or_are_unavailable(query: str) -> None:
         # The strategy must depend on the query, not on a constant.
         assert payload["query"] == query
         assert payload["message"]
+
+
+def test_replay_control_and_strategies_do_not_raise_without_loop() -> None:
+    for path in ("/api/replay/control?action=play", "/api/strategies"):
+        response = client.get(path)
+        assert response.status_code == 200
+        payload = response.json()
+        assert "available" in payload
+
+
+def test_two_stop_strategy_spec_builds_three_stints() -> None:
+    from pitwall.api.strategy import _build_spec
+
+    spec = _build_spec(
+        driver_number=1,
+        total_laps=56,
+        compound="SOFT",
+        pit_lap=18,
+        second_compound="MEDIUM",
+        second_pit_lap=37,
+        third_compound="HARD",
+    )
+    assert spec.strategy_id.startswith("two-stop-")
+    assert len(spec.stints) == 3
+    assert [s.compound for s in spec.stints] == ["SOFT", "MEDIUM", "HARD"]
+    assert spec.stints[0].pit_lap == 18
+    assert spec.stints[1].pit_lap == 37
+    assert spec.stints[2].pit_lap is None
+
+
+def test_weekend_results_parses_qualifying_and_handles_non_sprint(monkeypatch) -> None:
+    class _StubJolpica:
+        async def get_qualifying_results(self, year, round_num):
+            return [
+                {
+                    "QualifyingResults": [
+                        {
+                            "position": "1",
+                            "number": "16",
+                            "Driver": {
+                                "code": "LEC",
+                                "givenName": "Charles",
+                                "familyName": "Leclerc",
+                            },
+                            "Constructor": {"name": "Ferrari"},
+                            "Q1": "1:23.500",
+                            "Q2": "1:22.900",
+                            "Q3": "1:22.400",
+                        }
+                    ]
+                }
+            ]
+
+        async def get_sprint_results(self, year, round_num):
+            return []
+
+    monkeypatch.setattr(app_module.state, "jolpica", _StubJolpica())
+    response = client.get("/api/weekend/2026/1/results")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["available"] is True
+    assert payload["has_sprint"] is False
+    assert payload["sprint"] == []
+    assert payload["qualifying"][0]["code"] == "LEC"
+    assert payload["qualifying"][0]["q3"] == "1:22.400"
+
+
+def test_weekend_results_parses_sprint_when_present(monkeypatch) -> None:
+    class _StubJolpicaSprint:
+        async def get_qualifying_results(self, year, round_num):
+            return []
+
+        async def get_sprint_results(self, year, round_num):
+            return [
+                {
+                    "SprintResults": [
+                        {
+                            "position": "1",
+                            "number": "4",
+                            "Driver": {
+                                "code": "NOR",
+                                "givenName": "Lando",
+                                "familyName": "Norris",
+                            },
+                            "Constructor": {"name": "McLaren"},
+                            "points": "8",
+                            "status": "Finished",
+                            "Time": {"time": "28:12.345"},
+                        }
+                    ]
+                }
+            ]
+
+    monkeypatch.setattr(app_module.state, "jolpica", _StubJolpicaSprint())
+    response = client.get("/api/weekend/2026/2/results")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["available"] is True
+    assert payload["has_sprint"] is True
+    assert payload["sprint"][0]["code"] == "NOR"
+    assert payload["sprint"][0]["points"] == 8.0
+    assert payload["sprint"][0]["time"] == "28:12.345"

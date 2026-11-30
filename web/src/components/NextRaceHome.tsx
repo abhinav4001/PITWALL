@@ -5,11 +5,13 @@ import {
   type ChampionshipHubResponse,
   type PaddockBriefResponse,
   type RaceWeekCurrentResponse,
+  type WeekendResultsResponse,
 } from '../lib/api'
 import { CircuitTraceStage } from './CircuitTraceStage'
 import { EditorialFooter } from './EditorialFooter'
 import { HeroCircuit3D } from './HeroCircuit3D'
 import type { AppView } from './Masthead'
+import { ShinyText } from './ShinyText'
 import { BracketPanel } from './ui/BracketPanel'
 import { ChamferButton } from './ui/ChamferButton'
 import { ChequeredDissolve } from './ui/ChequeredDissolve'
@@ -59,48 +61,106 @@ function formatLocalSession(iso: string | null | undefined): { date: string; tim
   }
 }
 
-export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => void }) {
-  const [nextRace, setNextRace] = useState<RaceWeekCurrentResponse | null>(null)
-  const [hub, setHub] = useState<ChampionshipHubResponse | null>(null)
-  const [paddock, setPaddock] = useState<PaddockBriefResponse | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+function RaceCountdown({
+  targetIso,
+  status,
+}: {
+  targetIso: string | null
+  status?: string
+}) {
   const [nowMs, setNowMs] = useState(() => Date.now())
-
-  const loadAll = async () => {
-    setLoading(true)
-    setError(null)
-    const [rw, ch, pb] = await Promise.all([
-      api.raceWeekCurrent(),
-      api.championshipHub(),
-      api.paddockBrief(),
-    ])
-    if (isUnavailable(rw)) {
-      setError(rw.reason)
-      setLoading(false)
-      return
-    }
-    setNextRace(rw)
-    if (!isUnavailable(ch)) setHub(ch)
-    if (!isUnavailable(pb)) setPaddock(pb)
-    setLoading(false)
-  }
-
-  useEffect(() => {
-    loadAll()
-  }, [])
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000)
     return () => window.clearInterval(id)
   }, [])
 
+  const countdown = useMemo(() => computeCountdown(targetIso, nowMs), [targetIso, nowMs])
+
+  if (status === 'off_season') {
+    return (
+      <div className="text-center">
+        <span className="font-display text-3xl font-bold uppercase tracking-tight text-[#090a0b]">
+          OFF-SEASON
+        </span>
+      </div>
+    )
+  }
+
+  if (countdown.expired) {
+    return (
+      <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#090a0b] text-[#02d2e3] text-xs font-medium uppercase tracking-[0.14em]">
+        <span className="w-2 h-2 rounded-full bg-[#02d2e3] animate-pulse" />
+        <span>SESSION UNDERWAY</span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid grid-cols-4 gap-3 text-center">
+      {[
+        { label: 'DAYS', val: countdown.days },
+        { label: 'HRS', val: countdown.hours },
+        { label: 'MIN', val: countdown.minutes },
+        { label: 'SEC', val: countdown.seconds },
+      ].map((u) => (
+        <div key={u.label} className="px-2">
+          <div className="font-display text-4xl sm:text-5xl font-bold leading-[0.82] tracking-[-0.06em] text-[#090a0b] tabular-nums">
+            {String(u.val).padStart(2, '0')}
+          </div>
+          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.45)] mt-2">
+            {u.label}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => void }) {
+  const [nextRace, setNextRace] = useState<RaceWeekCurrentResponse | null>(null)
+  const [hub, setHub] = useState<ChampionshipHubResponse | null>(null)
+  const [paddock, setPaddock] = useState<PaddockBriefResponse | null>(null)
+  const [weekendResults, setWeekendResults] = useState<WeekendResultsResponse | null>(null)
+  const [loadingWeekend, setLoadingWeekend] = useState(false)
+  const [paddockTab, setPaddockTab] = useState<'race' | 'qualifying' | 'sprint'>('race')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [retryNonce, setRetryNonce] = useState(0)
+
+  const loadAll = () => setRetryNonce((n) => n + 1)
+
+  useEffect(() => {
+    let cancelled = false
+    const run = async () => {
+      setLoading(true)
+      setError(null)
+      const [rw, ch, pb] = await Promise.all([
+        api.raceWeekCurrent(),
+        api.championshipHub(),
+        api.paddockBrief(),
+      ])
+      if (cancelled) return
+      if (isUnavailable(rw)) {
+        setError(rw.reason)
+        setLoading(false)
+        return
+      }
+      setNextRace(rw)
+      if (!isUnavailable(ch)) setHub(ch)
+      if (!isUnavailable(pb)) setPaddock(pb)
+      setLoading(false)
+    }
+    run()
+    return () => {
+      cancelled = true
+    }
+  }, [retryNonce])
+
   const targetIso =
     nextRace?.status === 'off_season'
       ? null
       : (nextRace?.next_session?.date_start ?? nextRace?.date_start ?? null)
-
-  const countdown = useMemo(() => computeCountdown(targetIso, nowMs), [targetIso, nowMs])
 
   if (error && !nextRace) {
     return (
@@ -127,6 +187,29 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
   )
   const latestGp = paddock?.latest_completed_gp
   const strip = paddock?.calendar_strip ?? []
+
+  useEffect(() => {
+    if (!latestGp?.season || !latestGp?.round) {
+      setWeekendResults(null)
+      return
+    }
+    let cancelled = false
+    const run = async () => {
+      setLoadingWeekend(true)
+      const res = await api.weekendResults(latestGp.season, latestGp.round)
+      if (cancelled) return
+      if (!isUnavailable(res)) {
+        setWeekendResults(res)
+      } else {
+        setWeekendResults(null)
+      }
+      setLoadingWeekend(false)
+    }
+    run()
+    return () => {
+      cancelled = true
+    }
+  }, [latestGp?.season, latestGp?.round])
 
   return (
     <div className="relative">
@@ -160,8 +243,21 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                   </span>
                 </div>
 
-                <h1 className="font-display text-5xl sm:text-6xl xl:text-7xl font-bold uppercase leading-[0.95] tracking-[-0.02em] text-[#090a0b]">
-                  {nextRace?.race_name ?? 'FORMULA 1 GRAND PRIX'}
+                <h1 className="font-display text-5xl sm:text-6xl xl:text-7xl font-bold uppercase leading-[1.02] tracking-[-0.02em] text-[#0b131b]">
+                  <ShinyText
+                    text={nextRace?.race_name ?? 'FORMULA 1 GRAND PRIX'}
+                    color="#0b131b"
+                    shineColor="#38bdf8"
+                    shineWidth={25}
+                    softness={0.88}
+                    speed={3.2}
+                    delay={1.2}
+                    bands={1}
+                    glow={0}
+                    direction="left"
+                    easing="smooth"
+                    trigger="loop"
+                  />
                 </h1>
 
                 <dl className="space-y-2 border-t border-[#dfe5e9] pt-4 text-xs uppercase tracking-[0.1em]">
@@ -205,36 +301,7 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                   />
                 )}
 
-                {nextRace?.status === 'off_season' ? (
-                  <div className="text-center">
-                    <span className="font-display text-3xl font-bold uppercase tracking-tight text-[#090a0b]">
-                      OFF-SEASON
-                    </span>
-                  </div>
-                ) : countdown.expired ? (
-                  <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#090a0b] text-[#02d2e3] text-xs font-medium uppercase tracking-[0.14em]">
-                    <span className="w-2 h-2 rounded-full bg-[#02d2e3] animate-pulse" />
-                    <span>SESSION UNDERWAY</span>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-4 gap-3 text-center">
-                    {[
-                      { label: 'DAYS', val: countdown.days },
-                      { label: 'HRS', val: countdown.hours },
-                      { label: 'MIN', val: countdown.minutes },
-                      { label: 'SEC', val: countdown.seconds },
-                    ].map((u) => (
-                      <div key={u.label} className="px-2">
-                        <div className="font-display text-4xl sm:text-5xl font-bold leading-[0.82] tracking-[-0.06em] text-[#090a0b] tabular-nums">
-                          {String(u.val).padStart(2, '0')}
-                        </div>
-                        <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.45)] mt-2">
-                          {u.label}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <RaceCountdown targetIso={targetIso} status={nextRace?.status} />
               </div>
 
               {/* Right Rail: Two BracketPanel Cards */}
@@ -259,7 +326,7 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                           LAPS
                         </span>
                         <span className="font-display text-xl font-bold text-[#090a0b] tabular-nums">
-                          {nextRace?.specs.laps ?? '—'}
+                          {nextRace?.specs?.laps ?? '—'}
                         </span>
                       </div>
                       <div>
@@ -267,7 +334,9 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                           LENGTH
                         </span>
                         <span className="font-display text-xl font-bold text-[#090a0b] tabular-nums">
-                          {nextRace?.specs.lap_length_km.toFixed(2) ?? '—'}
+                          {nextRace?.specs?.lap_length_km != null
+                            ? nextRace.specs.lap_length_km.toFixed(2)
+                            : '—'}
                         </span>
                       </div>
                       <div>
@@ -275,10 +344,89 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                           TURNS
                         </span>
                         <span className="font-display text-xl font-bold text-[#090a0b] tabular-nums">
-                          {nextRace?.specs.corners ?? '—'}
+                          {nextRace?.specs?.corners ?? '—'}
                         </span>
                       </div>
                     </div>
+
+                    {(nextRace?.specs?.race_distance_km != null ||
+                      nextRace?.specs?.lap_record ||
+                      nextRace?.specs?.qualifying_record) && (
+                      <dl className="space-y-1.5 border-t border-[#dfe5e9] pt-3 text-[11px]">
+                        {nextRace?.specs?.race_distance_km != null &&
+                          Number.isFinite(nextRace.specs.race_distance_km) && (
+                            <div className="flex items-center justify-between gap-2">
+                              <dt className="uppercase tracking-[0.1em] text-[rgb(9_10_11/0.5)]">
+                                RACE DIST
+                              </dt>
+                              <dd className="font-medium text-[#090a0b] tabular-nums">
+                                {nextRace.specs.race_distance_km.toFixed(2)} KM
+                              </dd>
+                            </div>
+                          )}
+                        {nextRace?.specs?.lap_record && (
+                          <div className="flex items-center justify-between gap-2">
+                            <dt className="uppercase tracking-[0.1em] text-[rgb(9_10_11/0.5)] shrink-0">
+                              LAP REC
+                            </dt>
+                            <dd className="font-medium text-[#090a0b] text-right truncate tabular-nums">
+                              {nextRace.specs.lap_record}
+                            </dd>
+                          </div>
+                        )}
+                        {nextRace?.specs?.qualifying_record && (
+                          <div className="flex items-center justify-between gap-2">
+                            <dt className="uppercase tracking-[0.1em] text-[rgb(9_10_11/0.5)] shrink-0">
+                              POLE REC
+                            </dt>
+                            <dd className="font-medium text-[#090a0b] text-right truncate tabular-nums">
+                              {nextRace.specs.qualifying_record}
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
+                    )}
+
+                    {nextRace?.sessions && nextRace.sessions.length > 0 && (
+                      <div className="border-t border-[#dfe5e9] pt-3 space-y-1.5">
+                        <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.5)]">
+                          WEEKEND TIMETABLE (LOCAL)
+                        </div>
+                        <ul className="space-y-1">
+                          {nextRace.sessions.map((sess) => {
+                            const local = formatLocalSession(sess.date_start)
+                            const isNext =
+                              nextRace.next_session?.code === sess.code &&
+                              nextRace.next_session?.date_start === sess.date_start
+                            return (
+                              <li
+                                key={`${sess.code}-${sess.date_start}`}
+                                className={`flex items-center justify-between gap-2 px-2 py-1 text-[11px] border ${
+                                  isNext
+                                    ? 'border-[#02d2e3] bg-[#02d2e3]/10 text-[#090a0b] font-semibold'
+                                    : 'border-transparent text-[rgb(9_10_11/0.72)]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                  <span
+                                    className={`w-1.5 h-1.5 shrink-0 ${
+                                      isNext ? 'bg-[#02d2e3]' : 'bg-[rgb(9_10_11/0.25)]'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="uppercase tracking-[0.06em] truncate">
+                                    {sess.name || sess.code}
+                                  </span>
+                                </span>
+                                <span className="tabular-nums shrink-0 text-[10px] uppercase tracking-[0.06em]">
+                                  {local.date} · {local.time}
+                                </span>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                 </BracketPanel>
 
@@ -368,8 +516,22 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                   {isDriverClinched ? 'WORLD CHAMPION · CHAMPIONSHIP CLINCHED' : 'CHAMPIONSHIP LEADER'}
                 </span>
               </div>
-              <h2 className="font-display text-5xl sm:text-6xl font-bold uppercase leading-[0.92] tracking-tight text-[#02d2e3]">
-                THE SEASON SO FAR<span className="text-white">.</span>
+              <h2 className="font-display text-5xl sm:text-6xl font-bold uppercase leading-[1.02] tracking-tight text-[#02d2e3]">
+                <ShinyText
+                  text="THE SEASON SO FAR"
+                  color="#18d8f0"
+                  shineColor="#ffffff"
+                  glow={0}
+                  shineWidth={30}
+                  softness={0.85}
+                  speed={3.2}
+                  delay={1.2}
+                  bands={1}
+                  direction="left"
+                  easing="smooth"
+                  trigger="view"
+                />
+                <span className="text-white">.</span>
               </h2>
               <div className="w-16 h-[2px] bg-[#02d2e3]" aria-hidden="true" />
               <p className="text-sm text-[#b6c1c8] leading-relaxed max-w-md">
@@ -446,8 +608,22 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
           <ContourBackdrop tone="light" />
           <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-14 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             <div className="lg:col-span-6 space-y-5">
-              <h2 className="font-display text-5xl sm:text-6xl font-bold uppercase leading-[0.95] tracking-tight text-[#090a0b]">
-                FROM THE PADDOCK<span className="text-[#02d2e3]">.</span>
+              <h2 className="font-display text-5xl sm:text-6xl font-bold uppercase leading-[1.02] tracking-tight text-[#090a0b]">
+                <ShinyText
+                  text="FROM THE PADDOCK"
+                  color="#0b131b"
+                  shineColor="#06b6d4"
+                  glow={0}
+                  shineWidth={25}
+                  softness={0.88}
+                  speed={3.2}
+                  delay={1.2}
+                  bands={1}
+                  direction="left"
+                  easing="smooth"
+                  trigger="loop"
+                />
+                <span className="text-[#02d2e3]">.</span>
               </h2>
               {loading && !latestGp ? (
                 <Skeleton className="h-12 max-w-lg" />
@@ -479,35 +655,157 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                           : `R${String(hub?.rounds_completed ?? 0).padStart(2, '0')}`}
                       </span>
                     </div>
-                    <h3 className="font-display text-3xl font-bold uppercase text-white">
-                      {latestGp?.race_name ?? `${hub?.season ?? '2026'} STANDINGS LEADER`}
-                    </h3>
-                    <dl className="divide-y divide-[#2a2d36] border-t border-[#2a2d36] text-xs uppercase tracking-[0.1em]">
-                      <div className="py-2.5 flex items-center justify-between gap-4">
-                        <dt className="text-[#b6c1c8]">P1 WINNER</dt>
-                        <dd className="font-medium text-[#02d2e3]">
-                          {latestGp?.winner ?? p1Driver?.name ?? '—'}
-                        </dd>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-display text-3xl font-bold uppercase text-white">
+                        {latestGp?.race_name ?? `${hub?.season ?? '2026'} STANDINGS LEADER`}
+                      </h3>
+                      {latestGp && (
+                        <div className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.12em]">
+                          <button
+                            type="button"
+                            onClick={() => setPaddockTab('race')}
+                            className={`px-2 py-1 border cursor-pointer transition-colors ${
+                              paddockTab === 'race'
+                                ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b] font-semibold'
+                                : 'border-[#2a2d36] bg-[#1b1d24] text-[#b6c1c8] hover:text-white'
+                            }`}
+                          >
+                            RACE
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPaddockTab('qualifying')}
+                            className={`px-2 py-1 border cursor-pointer transition-colors ${
+                              paddockTab === 'qualifying'
+                                ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b] font-semibold'
+                                : 'border-[#2a2d36] bg-[#1b1d24] text-[#b6c1c8] hover:text-white'
+                            }`}
+                          >
+                            QUALI
+                          </button>
+                          {weekendResults?.has_sprint && (
+                            <button
+                              type="button"
+                              onClick={() => setPaddockTab('sprint')}
+                              className={`px-2 py-1 border cursor-pointer transition-colors ${
+                                paddockTab === 'sprint'
+                                  ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b] font-semibold'
+                                  : 'border-[#2a2d36] bg-[#1b1d24] text-[#b6c1c8] hover:text-white'
+                              }`}
+                            >
+                              SPRINT
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {paddockTab === 'race' || !latestGp ? (
+                      <dl className="divide-y divide-[#2a2d36] border-t border-[#2a2d36] text-xs uppercase tracking-[0.1em]">
+                        <div className="py-2.5 flex items-center justify-between gap-4">
+                          <dt className="text-[#b6c1c8]">P1 WINNER</dt>
+                          <dd className="font-medium text-[#02d2e3]">
+                            {latestGp?.winner ?? p1Driver?.name ?? '—'}
+                          </dd>
+                        </div>
+                        <div className="py-2.5 flex items-center justify-between gap-4">
+                          <dt className="text-[#b6c1c8]">P2</dt>
+                          <dd className="font-medium text-white">
+                            {latestGp?.p2 ?? p2Driver?.name ?? '—'}
+                          </dd>
+                        </div>
+                        <div className="py-2.5 flex items-center justify-between gap-4">
+                          <dt className="text-[#b6c1c8]">P3</dt>
+                          <dd className="font-medium text-white">
+                            {latestGp?.p3 ?? hub?.drivers?.[2]?.name ?? '—'}
+                          </dd>
+                        </div>
+                        <div className="py-2.5 flex items-center justify-between gap-4">
+                          <dt className="text-[#b6c1c8]">FASTEST LAP</dt>
+                          <dd className="font-medium text-white tabular-nums">
+                            {latestGp?.fastest_lap ?? (p1Driver ? `${p1Driver.points} PTS` : '—')}
+                          </dd>
+                        </div>
+                      </dl>
+                    ) : loadingWeekend ? (
+                      <Skeleton className="h-36" />
+                    ) : paddockTab === 'qualifying' ? (
+                      (weekendResults?.qualifying?.length ?? 0) === 0 ? (
+                        <p className="text-xs text-[#b6c1c8] border-t border-[#2a2d36] pt-3">
+                          Qualifying times unavailable for this round.
+                        </p>
+                      ) : (
+                        <div className="border-t border-[#2a2d36] pt-2 max-h-48 overflow-y-auto" data-lenis-prevent>
+                          <table className="w-full text-left text-[11px] tabular-nums">
+                            <thead className="text-[10px] uppercase tracking-[0.12em] text-[#b6c1c8]">
+                              <tr>
+                                <th className="py-1 pr-2">P</th>
+                                <th className="py-1 pr-2">DRIVER</th>
+                                <th className="py-1 px-1.5 text-right">Q1</th>
+                                <th className="py-1 px-1.5 text-right">Q2</th>
+                                <th className="py-1 pl-1.5 text-right text-[#02d2e3]">Q3</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#2a2d36]/60">
+                              {weekendResults!.qualifying.slice(0, 10).map((row, idx) => (
+                                <tr key={`q-${row.code}-${row.position ?? idx}`}>
+                                  <td className="py-1.5 pr-2 font-semibold text-white">
+                                    {row.position ?? idx + 1}
+                                  </td>
+                                  <td className="py-1.5 pr-2 font-medium text-white">
+                                    {row.code}
+                                  </td>
+                                  <td className="py-1.5 px-1.5 text-right text-[#b6c1c8]">
+                                    {row.q1 ?? '—'}
+                                  </td>
+                                  <td className="py-1.5 px-1.5 text-right text-[#b6c1c8]">
+                                    {row.q2 ?? '—'}
+                                  </td>
+                                  <td className="py-1.5 pl-1.5 text-right text-[#02d2e3] font-medium">
+                                    {row.q3 ?? '—'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )
+                    ) : (weekendResults?.sprint?.length ?? 0) === 0 ? (
+                      <p className="text-xs text-[#b6c1c8] border-t border-[#2a2d36] pt-3">
+                        No Sprint session for this Grand Prix weekend.
+                      </p>
+                    ) : (
+                      <div className="border-t border-[#2a2d36] pt-2 max-h-48 overflow-y-auto" data-lenis-prevent>
+                        <table className="w-full text-left text-[11px] tabular-nums">
+                          <thead className="text-[10px] uppercase tracking-[0.12em] text-[#b6c1c8]">
+                            <tr>
+                              <th className="py-1 pr-2">P</th>
+                              <th className="py-1 pr-2">DRIVER</th>
+                              <th className="py-1 px-1.5 text-right">TIME / STATUS</th>
+                              <th className="py-1 pl-1.5 text-right text-[#02d2e3]">PTS</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#2a2d36]/60">
+                            {weekendResults!.sprint.slice(0, 8).map((row, idx) => (
+                              <tr key={`sp-${row.code}-${row.position ?? idx}`}>
+                                <td className="py-1.5 pr-2 font-semibold text-white">
+                                  {row.position ?? idx + 1}
+                                </td>
+                                <td className="py-1.5 pr-2 font-medium text-white">
+                                  {row.code}
+                                </td>
+                                <td className="py-1.5 px-1.5 text-right text-[#b6c1c8]">
+                                  {row.time ?? row.status ?? '—'}
+                                </td>
+                                <td className="py-1.5 pl-1.5 text-right text-[#02d2e3] font-medium">
+                                  {row.points}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
-                        <dt className="text-[#b6c1c8]">P2</dt>
-                        <dd className="font-medium text-white">
-                          {latestGp?.p2 ?? p2Driver?.name ?? '—'}
-                        </dd>
-                      </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
-                        <dt className="text-[#b6c1c8]">P3</dt>
-                        <dd className="font-medium text-white">
-                          {latestGp?.p3 ?? hub?.drivers?.[2]?.name ?? '—'}
-                        </dd>
-                      </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
-                        <dt className="text-[#b6c1c8]">FASTEST LAP</dt>
-                        <dd className="font-medium text-white tabular-nums">
-                          {latestGp?.fastest_lap ?? (p1Driver ? `${p1Driver.points} PTS` : '—')}
-                        </dd>
-                      </div>
-                    </dl>
+                    )}
                   </div>
                 )}
               </BracketPanel>

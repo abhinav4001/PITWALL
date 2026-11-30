@@ -219,3 +219,47 @@ async def test_outline_derivation_fails_loudly_when_no_lap_matches() -> None:
         await outline_from_session(
             client, 1, "Test", 2024, driver_number=1, canonical=canonical
         )
+
+
+def test_all_circuits_have_valid_high_res_1000_svg_paths() -> None:
+    from pitwall.data.circuits import CIRCUIT_SPECS, get_circuit_specs, resolve_circuit_id
+
+    assert len(CIRCUIT_SPECS) >= 24
+    for cid, spec in CIRCUIT_SPECS.items():
+        svg_path = spec["svg_path"].strip()
+        assert svg_path.startswith("M ") and svg_path.endswith(" Z"), f"{cid} not closed"
+        tokens = svg_path[2:-2].split(" L ")
+        assert len(tokens) >= 50, f"{cid} has only {len(tokens)} points"
+        for tok in tokens:
+            x_str, y_str = tok.split()
+            x, y = float(x_str), float(y_str)
+            assert 0.0 <= x <= 1000.0, f"{cid} x={x} out of bounds"
+            assert 0.0 <= y <= 1000.0, f"{cid} y={y} out of bounds"
+        sf = spec.get("start_finish")
+        assert isinstance(sf, dict), f"{cid} missing start_finish"
+        assert 0.0 <= float(sf["x"]) <= 1000.0
+        assert 0.0 <= float(sf["y"]) <= 1000.0
+
+    assert resolve_circuit_id("abu_dhabi") == "yas_marina"
+    assert resolve_circuit_id("lusail") == "losail"
+    assert get_circuit_specs("abu_dhabi")["short_name"] == "Abu Dhabi"
+
+
+def test_race_week_sync_invalidates_stale_low_res_snapshot(tmp_path) -> None:
+    import json
+
+    from pitwall.data.race_week_sync import RaceWeekSyncService
+
+    svc = RaceWeekSyncService(tmp_path)
+    svc.snapshot_file.write_text(
+        json.dumps(
+            {
+                "available": True,
+                "source": "canonical",
+                "circuit_id": "yas_marina",
+                "track": {"svg_path": "M 10 10 L 20 20 L 30 30 Z"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert svc.load_cached_snapshot() is None

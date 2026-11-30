@@ -14,15 +14,40 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from pitwall.data.circuits import get_circuit_specs
+from pitwall.data.circuits import CIRCUIT_SPECS, get_circuit_specs, resolve_circuit_id
 from pitwall.data.jolpica import JolpicaClient
 from pitwall.data.openf1 import OpenF1Client
+from pitwall.data.track import resolve_outline
 
 logger = logging.getLogger(__name__)
 
-TRACK_CACHE_DIR = Path("data/cache/tracks")
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+TRACK_CACHE_DIR = _PROJECT_ROOT / "data" / "cache" / "tracks"
+OUTLINE_CACHE_DIR = _PROJECT_ROOT / "data" / "track_outlines"
 VIEWBOX_SIZE = 1000.0
 PADDING = 80.0
+
+_OPENF1_SHORT_NAME_ALIASES: dict[str, str] = {
+    "yas_marina": "Yas Marina Circuit",
+    "monaco": "Monte Carlo",
+    "bahrain": "Sakhir",
+    "americas": "Austin",
+    "rodriguez": "Mexico City",
+    "marina_bay": "Singapore",
+    "catalunya": "Catalunya",
+    "hungaroring": "Hungaroring",
+    "red_bull_ring": "Spielberg",
+    "villeneuve": "Montreal",
+    "albert_park": "Melbourne",
+    "losail": "Lusail",
+    "vegas": "Las Vegas",
+}
+
+
+def _svg_point_count(svg_path: str | None) -> int:
+    if not svg_path:
+        return 0
+    return svg_path.count(" L ") + (1 if svg_path.strip().startswith("M ") else 0)
 
 
 def _parse_jolpica_dt(date_str: str | None, time_str: str | None) -> datetime | None:
@@ -206,6 +231,18 @@ class RaceWeekSyncService:
             try:
                 data = json.loads(self.snapshot_file.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
+                    cid = resolve_circuit_id(data.get("circuit_id"))
+                    cached_svg = (data.get("track") or {}).get("svg_path")
+                    cached_pts = _svg_point_count(cached_svg)
+                    spec_pts = (
+                        _svg_point_count(CIRCUIT_SPECS[cid]["svg_path"])
+                        if cid in CIRCUIT_SPECS
+                        else 0
+                    )
+                    if cached_pts < 30 or (
+                        spec_pts > cached_pts and data.get("source") == "canonical"
+                    ):
+                        return None
                     self._latest_payload = data
                     return data
             except (OSError, json.JSONDecodeError):
@@ -266,8 +303,10 @@ class RaceWeekSyncService:
 
         circuit = selected.get("Circuit") or {}
         loc = circuit.get("Location") or {}
-        circuit_id = str(circuit.get("circuitId") or "losail")
+        raw_circuit_id = str(circuit.get("circuitId") or "losail")
+        circuit_id = resolve_circuit_id(raw_circuit_id)
         specs = get_circuit_specs(circuit_id)
+        spec_svg_pts = _svg_point_count(specs.get("svg_path"))
 
         track_file = self._track_file(circuit_id)
         track_geom: dict[str, Any] | None = None
@@ -280,10 +319,13 @@ class RaceWeekSyncService:
                 track_geom = None
 
         if track_geom is None and openf1 is not None:
+            short_alias = _OPENF1_SHORT_NAME_ALIASES.get(
+                circuit_id, str(specs.get("short_name") or circuit_id)
+            )
             try:
                 track_geom = await _fetch_openf1_track_geometry(
                     openf1,
-                    short_name=str(specs.get("short_name") or circuit_id),
+                    short_name=short_alias,
                     season_year=int(selected.get("season") or now.year),
                 )
             except Exception as exc:  # noqa: BLE001
@@ -295,6 +337,20 @@ class RaceWeekSyncService:
                     track_file.write_text(json.dumps(track_geom, indent=2), encoding="utf-8")
                 except OSError:
                     logger.warning("race_week_sync: could not write %s", track_file)
+
+        if track_geom is None and (circuit_id not in CIRCUIT_SPECS or spec_svg_pts < 30):
+            season_yr = int(selected.get("season") or now.year)
+            short_alias = _OPENF1_SHORT_NAME_ALIASES.get(
+                circuit_id, str(specs.get("short_name") or circuit_id)
+            )
+            outline = resolve_outline(OUTLINE_CACHE_DIR, short_alias, season_yr)
+            if outline is not None and len(outline.points) >= 30:
+                norm = normalize_track_points(
+                    [{"x": px, "y": py, "z": 0.0} for px, py in outline.points]
+                )
+                if norm is not None:
+                    norm["source"] = outline.source
+                    track_geom = norm
 
         if track_geom is None:
             track_geom = {

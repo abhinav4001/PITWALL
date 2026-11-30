@@ -8,6 +8,7 @@ import {
   type SessionCommsResponse,
   type TelemetryWeekend,
 } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import { BracketPanel } from './ui/BracketPanel'
 import { Badge, EmptyState, ErrorState, Skeleton, TabBar } from './ui/Primitives'
 
@@ -298,12 +299,25 @@ function RadioClipCard({
   )
 }
 
+function matchesFavDriver(fav: string | null | undefined, code: string, fullName: string): boolean {
+  const f = fav?.trim().toLowerCase()
+  if (!f) return false
+  const c = code.trim().toLowerCase()
+  const n = fullName.trim().toLowerCase()
+  if (f === c || f === n) return true
+  const last = f.split(/\s+/).pop() ?? ''
+  return last.length >= 3 && n.includes(last)
+}
+
 export function CommsHub() {
+  const { user, profile } = useAuth()
+  const favoriteDriver = user ? profile?.favorite_driver : null
   const [year, setYear] = useState<number>(2026)
   const [years, setYears] = useState<number[]>([2026, 2025, 2024, 2023])
   const [weekends, setWeekends] = useState<TelemetryWeekend[]>([])
   const [selectedMeetingKey, setSelectedMeetingKey] = useState<number | null>(null)
   const [selectedSessionKey, setSelectedSessionKey] = useState<number | null>(null)
+  const [retryNonce, setRetryNonce] = useState(0)
 
   const [comms, setComms] = useState<SessionCommsResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -394,7 +408,7 @@ export function CommsHub() {
     return () => {
       cancelled = true
     }
-  }, [selectedSessionKey, stopAudio])
+  }, [selectedSessionKey, retryNonce, stopAudio])
 
   useEffect(() => {
     return () => {
@@ -509,6 +523,11 @@ export function CommsHub() {
       audioRef.current.playbackRate = next
     }
   }
+
+  const favCommsDriver = useMemo(() => {
+    if (!comms || !favoriteDriver) return null
+    return comms.drivers.find((d) => matchesFavDriver(favoriteDriver, d.code, d.full_name)) ?? null
+  }, [comms, favoriteDriver])
 
   const filteredRadio = useMemo(() => {
     if (!comms) return []
@@ -679,7 +698,7 @@ export function CommsHub() {
         <ErrorState
           title="Could not load radio & race control"
           reason={error ?? 'comms_unavailable'}
-          onRetry={() => selectedSessionKey && setSelectedSessionKey(selectedSessionKey)}
+          onRetry={() => setRetryNonce((n) => n + 1)}
         />
       ) : (
         <>
@@ -730,6 +749,25 @@ export function CommsHub() {
                     </option>
                   ))}
                 </select>
+                {favCommsDriver && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDriverFilter((prev) =>
+                        prev === String(favCommsDriver.driver_number)
+                          ? 'all'
+                          : String(favCommsDriver.driver_number),
+                      )
+                    }
+                    className={`h-8 px-2.5 border text-[10px] font-semibold uppercase tracking-[0.1em] cursor-pointer transition-colors shrink-0 ${
+                      driverFilter === String(favCommsDriver.driver_number)
+                        ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b]'
+                        : 'border-[#02d2e3]/60 bg-[#02d2e3]/10 text-[#02d2e3] hover:bg-[#02d2e3]/20'
+                    }`}
+                  >
+                    FAV · {favCommsDriver.code}
+                  </button>
+                )}
                 <input
                   type="search"
                   value={searchQuery}

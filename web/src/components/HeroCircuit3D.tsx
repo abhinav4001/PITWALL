@@ -32,13 +32,48 @@ function sampleSvgPath(svgPath: string, samples = 140): Point2D[] {
   }
 }
 
+function resampleClosedLoop(points: Point2D[], count = 160): Point2D[] {
+  if (points.length < 4) return points
+  const n = points.length
+  const cumLen: number[] = [0]
+  let total = 0
+  for (let i = 0; i < n; i++) {
+    const a = points[i]
+    const b = points[(i + 1) % n]
+    total += Math.hypot(b.x - a.x, b.y - a.y)
+    cumLen.push(total)
+  }
+  if (total <= 1e-6) return points
+
+  const out: Point2D[] = []
+  let seg = 0
+  for (let k = 0; k < count; k++) {
+    const target = (k / count) * total
+    while (seg < n - 1 && cumLen[seg + 1] < target) {
+      seg++
+    }
+    const segStart = cumLen[seg]
+    const segEnd = cumLen[seg + 1]
+    const segLen = Math.max(1e-6, segEnd - segStart)
+    const t = Math.max(0, Math.min(1, (target - segStart) / segLen))
+    const a = points[seg]
+    const b = points[(seg + 1) % n]
+    out.push({
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+    })
+  }
+  return out
+}
+
 function normalizeLoop(points: Point2D[]): Point2D[] {
   if (points.length < 4) return []
+  const resampled = resampleClosedLoop(points, 160)
   let minX = Infinity
   let maxX = -Infinity
   let minY = Infinity
   let maxY = -Infinity
-  for (const p of points) {
+  for (const p of resampled) {
     if (p.x < minX) minX = p.x
     if (p.x > maxX) maxX = p.x
     if (p.y < minY) minY = p.y
@@ -49,16 +84,20 @@ function normalizeLoop(points: Point2D[]): Point2D[] {
   const scale = 1.72 / Math.max(w, h)
   const cx = (minX + maxX) / 2
   const cy = (minY + maxY) / 2
-  return points.map((p) => ({
+  return resampled.map((p) => ({
     x: (p.x - cx) * scale,
     y: -(p.y - cy) * scale,
   }))
 }
 
-function buildTrackExtrudeGeometry(loop: Point2D[], halfWidth = 0.036): THREE.BufferGeometry {
+function buildTrackRibbonGeometry(
+  loop: Point2D[],
+  halfWidth = 0.036,
+  height = 0.14,
+): THREE.BufferGeometry {
   const n = loop.length
-  const outer: THREE.Vector2[] = []
-  const inner: THREE.Vector2[] = []
+  const left: Point2D[] = []
+  const right: Point2D[] = []
 
   for (let i = 0; i < n; i++) {
     const prev = loop[(i - 1 + n) % n]
@@ -88,25 +127,69 @@ function buildTrackExtrudeGeometry(loop: Point2D[], halfWidth = 0.036): THREE.Bu
       my /= mlen
     }
 
-    const dot = Math.max(0.45, mx * nx1 + my * ny1)
-    const offset = Math.min(halfWidth * 1.8, halfWidth / dot)
+    const dot = Math.max(0.55, mx * nx1 + my * ny1)
+    const offset = Math.min(halfWidth * 1.45, halfWidth / dot)
 
-    outer.push(new THREE.Vector2(curr.x + mx * offset, curr.y + my * offset))
-    inner.push(new THREE.Vector2(curr.x - mx * offset, curr.y - my * offset))
+    left.push({ x: curr.x + mx * offset, y: curr.y + my * offset })
+    right.push({ x: curr.x - mx * offset, y: curr.y - my * offset })
   }
 
-  const shape = new THREE.Shape(outer)
-  const hole = new THREE.Path(inner.reverse())
-  shape.holes.push(hole)
+  const positions: number[] = []
+  const pushTri = (
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+  ) => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz)
+  }
 
-  return new THREE.ExtrudeGeometry(shape, {
-    depth: 0.14,
-    bevelEnabled: true,
-    bevelThickness: 0.014,
-    bevelSize: 0.01,
-    bevelSegments: 2,
-    curveSegments: 1,
-  })
+  // Group 0: Top ribbon surface (always hollow inside the loop)
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n
+    const li = left[i]
+    const ri = right[i]
+    const lj = left[j]
+    const rj = right[j]
+    pushTri(li.x, li.y, height, ri.x, ri.y, height, lj.x, lj.y, height)
+    pushTri(ri.x, ri.y, height, rj.x, rj.y, height, lj.x, lj.y, height)
+  }
+  const topVertexCount = positions.length / 3
+
+  // Group 1: Outer + inner side walls
+  if (height > 0.001) {
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n
+      const li = left[i]
+      const ri = right[i]
+      const lj = left[j]
+      const rj = right[j]
+
+      // Outer wall
+      pushTri(li.x, li.y, 0, li.x, li.y, height, lj.x, lj.y, 0)
+      pushTri(li.x, li.y, height, lj.x, lj.y, height, lj.x, lj.y, 0)
+
+      // Inner wall
+      pushTri(ri.x, ri.y, 0, rj.x, rj.y, 0, ri.x, ri.y, height)
+      pushTri(ri.x, ri.y, height, rj.x, rj.y, 0, rj.x, rj.y, height)
+    }
+  }
+  const sideVertexCount = positions.length / 3 - topVertexCount
+
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.clearGroups()
+  geo.addGroup(0, topVertexCount, 0)
+  if (sideVertexCount > 0) {
+    geo.addGroup(topVertexCount, sideVertexCount, 1)
+  }
+  geo.computeVertexNormals()
+  return geo
 }
 
 /**
@@ -257,11 +340,12 @@ export function HeroCircuit3D({
         trackGroup = new THREE.Group()
         scene.add(trackGroup)
 
-        trackGeo = buildTrackExtrudeGeometry(loop2D, 0.036)
+        trackGeo = buildTrackRibbonGeometry(loop2D, 0.036, 0.14)
         const topMat = new THREE.MeshStandardMaterial({
           color: 0x090a0b,
           roughness: 0.35,
           metalness: 0.25,
+          side: THREE.DoubleSide,
         })
         const sideMat = new THREE.MeshStandardMaterial({
           color: 0x02d2e3,
@@ -269,23 +353,24 @@ export function HeroCircuit3D({
           emissiveIntensity: 0.45,
           roughness: 0.28,
           metalness: 0.55,
+          side: THREE.DoubleSide,
         })
         materials.push(topMat, sideMat)
         trackMesh = new THREE.Mesh(trackGeo, [topMat, sideMat])
         trackGroup.add(trackMesh)
 
         // Soft cast shadow mesh underneath on the ground plane
-        shadowGeo = buildTrackExtrudeGeometry(loop2D, 0.044)
+        shadowGeo = buildTrackRibbonGeometry(loop2D, 0.044, 0)
         const shadowMat = new THREE.MeshBasicMaterial({
           color: 0x090a0b,
           transparent: true,
           opacity: 0.0,
           depthWrite: false,
+          side: THREE.DoubleSide,
         })
         materials.push(shadowMat)
         shadowMesh = new THREE.Mesh(shadowGeo, shadowMat)
         shadowMesh.position.set(0, 0, -0.02)
-        shadowMesh.scale.set(1, 1, 0.01)
         trackGroup.add(shadowMesh)
 
         // Start/Finish cyan beacon on the ribbon
@@ -304,7 +389,15 @@ export function HeroCircuit3D({
 
         setWebglActive(true)
       } catch {
-        renderer = null
+        trackGeo?.dispose()
+        shadowGeo?.dispose()
+        sfGeo?.dispose()
+        materials.forEach((mat) => mat.dispose())
+        if (renderer) {
+          renderer.dispose()
+          renderer.domElement.remove()
+          renderer = null
+        }
         setWebglActive(false)
       }
     }
@@ -438,7 +531,6 @@ export function HeroCircuit3D({
     <div
       ref={containerRef}
       className="relative w-full max-w-[380px] aspect-square select-none cursor-pointer"
-      title="Hover to elevate circuit in 3D"
     >
       {/* WebGL Three.js ExtrudeGeometry Layer */}
       <div
@@ -453,7 +545,7 @@ export function HeroCircuit3D({
         className="relative w-full h-full will-change-transform"
       >
         <div
-          ref={webglActive ? undefined : cssFallbackRef}
+          ref={cssFallbackRef}
           className="relative w-full h-full will-change-transform"
         >
           <svg

@@ -95,6 +95,17 @@ app.include_router(telemetry_router)
 set_telemetry_client_provider(lambda: state.client)
 
 
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    """Parse an ISO-8601 timestamp and normalize naive values to UTC."""
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
 def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
     """The honest response shape used whenever real data is missing."""
     return {"available": False, "reason": reason, "source": "unavailable", **extra}
@@ -194,11 +205,14 @@ class PitWallState:
         self.replay_speed: float = 1.0
         self.lock = asyncio.Lock()
         self.mode: str = "REPLAY"
+        self.loop: Any = None
+        self.asyncio_loop: asyncio.AbstractEventLoop | None = None
         self._bundle: Any = None
         self._bg_tasks: set[asyncio.Task[Any]] = set()
         self.race_week_sync = RaceWeekSyncService(CACHE_DIR / "tracks")
 
     async def startup(self) -> None:
+        self.asyncio_loop = asyncio.get_running_loop()
         self.client = OpenF1Client()
         self.jolpica = JolpicaClient()
         await self._load_replay(DEFAULT_REPLAY_SESSION)
@@ -245,14 +259,14 @@ class PitWallState:
         sessions = await self.client.get_sessions(year=current_year)
         if not sessions:
             sessions = await self.client.get_sessions(year=current_year - 1)
-        finished = [
-            session
-            for session in sessions
-            if session.get("date_end")
-            and datetime.fromisoformat(session["date_end"]) < now
-            and not session.get("is_cancelled")
-        ]
-        finished.sort(key=lambda session: session["date_end"], reverse=True)
+        finished = []
+        for session in sessions:
+            if session.get("is_cancelled"):
+                continue
+            end_dt = _parse_iso_utc(session.get("date_end"))
+            if end_dt is not None and end_dt < now:
+                finished.append(session)
+        finished.sort(key=lambda session: session.get("date_end") or "", reverse=True)
         races = [s for s in finished if s.get("session_type") == "Race"]
         others = [s for s in finished if s.get("session_type") != "Race"]
         for session in races + others:
@@ -323,26 +337,37 @@ class PitWallState:
             logger.warning("replay session %s is not cached", session_key)
             return False
         pack = SessionPack.load(session_key, SESSION_DIR)
-        self.replayer = SessionReplayer(pack)
-        self.circuit = self.replayer.circuit
-        self.year = self.replayer.year
+        replayer = SessionReplayer(pack)
+        circuit = replayer.circuit
+        year = replayer.year
 
         circuit_key = pack.meta.get("circuit_key")
         outline = resolve_outline(
             OUTLINE_DIR,
-            self.circuit,
-            self.year,
+            circuit,
+            year,
             circuit_key=int(circuit_key) if circuit_key is not None else None,
         )
         if outline is None:
-            logger.warning("no outline for %s %s", self.circuit, self.year)
-            self.outline = None
-            self.projection = None
+            logger.warning("no outline for %s %s", circuit, year)
+            async with self.lock:
+                self.replayer = replayer
+                self.circuit = circuit
+                self.year = year
+                self.outline = None
+                self.projection = None
             return False
 
-        self.outline = outline.to_dict()
-        self.projection = TrackProjection.from_outline(outline.points)
-        self._bundle = self._bundle_for(self.circuit, self.year)
+        outline_dict = outline.to_dict()
+        projection = TrackProjection.from_outline(outline.points)
+        bundle = self._bundle_for(circuit, year)
+        async with self.lock:
+            self.replayer = replayer
+            self.circuit = circuit
+            self.year = year
+            self.outline = outline_dict
+            self.projection = projection
+            self._bundle = bundle
         return True
 
     def frame_payload(self) -> dict[str, Any]:
@@ -503,7 +528,7 @@ async def circuit_status(circuit: str) -> dict[str, Any]:
     sessions = await state.client.get_sessions(circuit_short_name=circuit)
     if not sessions:
         return _unavailable("no_sessions_for_circuit", circuit=circuit)
-    sessions.sort(key=lambda s: s["date_start"])
+    sessions.sort(key=lambda s: s.get("date_start") or "")
     latest = sessions[-1]
     return {
         "available": True,
@@ -683,7 +708,7 @@ def _race_sessions(race: dict[str, Any]) -> list[dict[str, str]]:
     race_dt = _parse_jolpica_dt(race.get("date"), race.get("time"))
     if race_dt is not None:
         sessions.append({"code": "RACE", "name": "Grand Prix", "date_start": race_dt.isoformat()})
-    sessions.sort(key=lambda s: s["date_start"])
+    sessions.sort(key=lambda s: s.get("date_start") or "")
     return sessions
 
 
@@ -887,6 +912,68 @@ async def paddock_brief() -> dict[str, Any]:
         "source": "jolpica",
         "latest_completed_gp": latest_gp,
         "calendar_strip": strip,
+    }
+
+
+@app.get("/api/weekend/{year}/{round_num}/results")
+async def weekend_results(year: int | str, round_num: int) -> dict[str, Any]:
+    """Qualifying (Q1/Q2/Q3) and Sprint results for a completed Grand Prix weekend."""
+    if state.jolpica is None:
+        return _unavailable("jolpica_unavailable")
+
+    q_res, s_res = await asyncio.gather(
+        state.jolpica.get_qualifying_results(year, round_num),
+        state.jolpica.get_sprint_results(year, round_num),
+        return_exceptions=True,
+    )
+    q_races = q_res if isinstance(q_res, list) else []
+    s_races = s_res if isinstance(s_res, list) else []
+
+    qualifying: list[dict[str, Any]] = []
+    if q_races:
+        for row in q_races[0].get("QualifyingResults") or []:
+            drv = row.get("Driver") or {}
+            con = row.get("Constructor") or {}
+            qualifying.append(
+                {
+                    "position": int(row["position"]) if row.get("position") else None,
+                    "driver_number": int(row["number"]) if row.get("number") else None,
+                    "code": drv.get("code") or drv.get("familyName") or "—",
+                    "name": f"{drv.get('givenName', '')} {drv.get('familyName', '')}".strip(),
+                    "team": con.get("name") or "",
+                    "q1": row.get("Q1"),
+                    "q2": row.get("Q2"),
+                    "q3": row.get("Q3"),
+                }
+            )
+
+    sprint: list[dict[str, Any]] = []
+    if s_races:
+        for row in s_races[0].get("SprintResults") or []:
+            drv = row.get("Driver") or {}
+            con = row.get("Constructor") or {}
+            time_obj = row.get("Time") or {}
+            sprint.append(
+                {
+                    "position": int(row["position"]) if row.get("position") else None,
+                    "driver_number": int(row["number"]) if row.get("number") else None,
+                    "code": drv.get("code") or drv.get("familyName") or "—",
+                    "name": f"{drv.get('givenName', '')} {drv.get('familyName', '')}".strip(),
+                    "team": con.get("name") or "",
+                    "points": float(row["points"]) if row.get("points") is not None else 0.0,
+                    "status": row.get("status") or "",
+                    "time": time_obj.get("time"),
+                }
+            )
+
+    return {
+        "available": True,
+        "source": "jolpica",
+        "year": str(year),
+        "round": round_num,
+        "has_sprint": len(sprint) > 0,
+        "qualifying": qualifying,
+        "sprint": sprint,
     }
 
 
@@ -1494,9 +1581,8 @@ async def radio(limit: int = 30) -> dict[str, Any]:
             if not stamp:
                 in_play.append(message)
                 continue
-            try:
-                when = datetime.fromisoformat(stamp)
-            except ValueError:
+            when = _parse_iso_utc(stamp)
+            if when is None:
                 in_play.append(message)
                 continue
             if when <= upto:

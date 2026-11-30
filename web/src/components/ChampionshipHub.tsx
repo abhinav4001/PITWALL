@@ -6,6 +6,7 @@ import {
   type ConstructorStanding,
   type DriverStanding,
 } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import { getTeamToken } from '../lib/teams'
 import { TeamLogo } from './TeamLogo'
 import { BracketPanel } from './ui/BracketPanel'
@@ -15,6 +16,23 @@ import { IconTrophy } from './ui/Icons'
 import { ErrorState, Skeleton } from './ui/Primitives'
 
 type StandingsTab = 'drivers' | 'constructors' | 'split'
+
+function matchesFavDriver(fav: string | null | undefined, code: string, name: string): boolean {
+  const f = fav?.trim().toLowerCase()
+  if (!f) return false
+  const c = code.trim().toLowerCase()
+  const n = name.trim().toLowerCase()
+  if (f === c || f === n) return true
+  const last = f.split(/\s+/).pop() ?? ''
+  return last.length >= 3 && n.includes(last)
+}
+
+function matchesFavTeam(fav: string | null | undefined, teamName: string): boolean {
+  const f = fav?.trim().toLowerCase()
+  if (!f) return false
+  const t = teamName.trim().toLowerCase()
+  return f === t || t.includes(f) || f.includes(t) || getTeamToken(f).id === getTeamToken(t).id
+}
 
 function DeltaCell({ delta }: { delta?: number }) {
   const val = delta ?? 0
@@ -192,11 +210,17 @@ function DriversTable({
   drivers,
   maxRemaining,
   season,
+  favoriteDriver,
+  favoriteTeam,
 }: {
   drivers: DriverStanding[]
   maxRemaining: number
   season: string
+  favoriteDriver?: string | null
+  favoriteTeam?: string | null
 }) {
+  const [expandedKey, setExpandedKey] = useState<string | null>(null)
+
   return (
     <BracketPanel variant="dark" className="border border-[#2a2d36] overflow-hidden">
       <div className="px-5 py-4 border-b border-[#2a2d36] flex flex-wrap items-center justify-between gap-2">
@@ -225,6 +249,7 @@ function DriversTable({
               <th className="py-3 px-3">DRIVER</th>
               <th className="py-3 px-3 hidden sm:table-cell">TEAM</th>
               <th className="py-3 px-3 text-right">WINS</th>
+              <th className="py-3 px-3 text-right hidden md:table-cell">PODIUMS</th>
               <th className="py-3 px-3 text-right">GAP</th>
               <th className="py-3 px-3 text-right">PTS</th>
               <th className="py-3 pl-3 pr-4 text-right">TITLE CHANCE</th>
@@ -234,76 +259,136 @@ function DriversTable({
             {drivers.map((d) => {
               const team = getTeamToken(d.team)
               const isLeader = d.position === 1
+              const rowKey = `${season}-${d.position}-${d.code}`
+              const isFav =
+                matchesFavDriver(favoriteDriver, d.code, d.name) ||
+                matchesFavTeam(favoriteTeam, d.team)
+              const hasScenario = Boolean(
+                d.scenario_summary || (d.required_results && d.required_results.length > 0),
+              )
+              const isExpanded = expandedKey === rowKey
+
               return (
-                <tr
-                  key={`${d.position}-${d.code}`}
-                  className={`transition-colors hover:bg-[#1b1d24]/60 ${
-                    d.is_champion
-                      ? 'pw-gold-shimmer bg-[#D4AF37]/[0.07]'
-                      : isLeader
-                        ? 'bg-[#1b1d24]/40'
-                        : ''
-                  }`}
-                >
-                  <td className="py-3 pl-4 pr-2 font-display text-base font-bold tabular-nums">
-                    <span
-                      className={
-                        d.is_champion
-                          ? 'text-[#F5D061]'
+                <React.Fragment key={rowKey}>
+                  <tr
+                    className={`transition-colors hover:bg-[#1b1d24]/60 ${
+                      d.is_champion
+                        ? 'pw-gold-shimmer bg-[#D4AF37]/[0.07]'
+                        : isFav
+                          ? 'bg-[#02d2e3]/[0.08]'
                           : isLeader
-                            ? 'text-[#02d2e3]'
-                            : 'text-white'
-                      }
-                    >
-                      {String(d.position).padStart(2, '0')}
-                    </span>
-                  </td>
-                  <td className="py-3 px-2">
-                    <DeltaCell delta={d.position_delta} />
-                  </td>
-                  <td className="py-3 px-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                            ? 'bg-[#1b1d24]/40'
+                            : ''
+                    }`}
+                  >
+                    <td className="py-3 pl-4 pr-2 font-display text-base font-bold tabular-nums">
                       <span
-                        className="w-1 h-5 shrink-0"
-                        style={{ backgroundColor: team.color }}
-                        aria-hidden="true"
-                      />
-                      <span className="text-xs text-[#b6c1c8] w-6 tabular-nums">
-                        {d.driver_number || '—'}
+                        className={
+                          d.is_champion
+                            ? 'text-[#F5D061]'
+                            : isLeader
+                              ? 'text-[#02d2e3]'
+                              : 'text-white'
+                        }
+                      >
+                        {String(d.position).padStart(2, '0')}
                       </span>
-                      <div className="min-w-0">
-                        <span className="font-medium text-white truncate block">
-                          {d.name}
+                    </td>
+                    <td className="py-3 px-2">
+                      <DeltaCell delta={d.position_delta} />
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-1 h-5 shrink-0"
+                          style={{ backgroundColor: team.color }}
+                          aria-hidden="true"
+                        />
+                        <span className="text-xs text-[#b6c1c8] w-6 tabular-nums">
+                          {d.driver_number || '—'}
                         </span>
-                        <span className="text-[11px] uppercase tracking-[0.08em] text-[#b6c1c8] sm:hidden">
-                          {d.team}
-                        </span>
+                        <div className="min-w-0">
+                          <span className="font-medium text-white truncate block">
+                            {d.name}
+                          </span>
+                          <span className="text-[11px] uppercase tracking-[0.08em] text-[#b6c1c8] sm:hidden">
+                            {d.team}
+                          </span>
+                        </div>
+                        {d.is_champion && (
+                          <IconTrophy className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+                        )}
+                        {isFav && (
+                          <span className="px-1.5 py-0.5 border border-[#02d2e3]/60 bg-[#02d2e3]/15 text-[9px] font-semibold uppercase tracking-[0.1em] text-[#02d2e3] shrink-0">
+                            FAV
+                          </span>
+                        )}
                       </div>
-                      {d.is_champion && (
-                        <IconTrophy className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
-                      )}
-                    </div>
-                  </td>
-                  <td className="py-3 px-3 text-xs uppercase tracking-[0.08em] text-[#b6c1c8] hidden sm:table-cell">
-                    {d.team}
-                  </td>
-                  <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums">
-                    {d.wins}
-                  </td>
-                  <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums">
-                    {isLeader ? 'LEADER' : `-${d.gap_to_leader ?? 0}`}
-                  </td>
-                  <td className="py-3 px-3 text-right font-display text-lg font-bold text-white tabular-nums">
-                    {d.points}
-                  </td>
-                  <td className="py-3 pl-3 pr-4 text-right">
-                    <TitleStatusBadge
-                      status={d.title_status}
-                      probability={d.title_probability}
-                      championLabel={`${season} WORLD CHAMPION`}
-                    />
-                  </td>
-                </tr>
+                    </td>
+                    <td className="py-3 px-3 text-xs uppercase tracking-[0.08em] text-[#b6c1c8] hidden sm:table-cell">
+                      {d.team}
+                    </td>
+                    <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums">
+                      {d.wins}
+                    </td>
+                    <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums hidden md:table-cell">
+                      {d.podiums ?? 0}
+                    </td>
+                    <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums">
+                      {isLeader ? 'LEADER' : `-${d.gap_to_leader ?? 0}`}
+                    </td>
+                    <td className="py-3 px-3 text-right font-display text-lg font-bold text-white tabular-nums">
+                      {d.points}
+                    </td>
+                    <td className="py-3 pl-3 pr-4 text-right">
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <TitleStatusBadge
+                          status={d.title_status}
+                          probability={d.title_probability}
+                          championLabel={`${season} WORLD CHAMPION`}
+                        />
+                        {hasScenario && (
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => setExpandedKey(isExpanded ? null : rowKey)}
+                            className="px-2 py-0.5 border border-[#2a2d36] bg-[#1b1d24] text-[10px] font-medium uppercase tracking-[0.1em] text-[#02d2e3] hover:border-[#02d2e3] cursor-pointer"
+                          >
+                            {isExpanded ? 'HIDE' : 'PATH'}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                  {isExpanded && hasScenario && (
+                    <tr className="bg-[#12141a]">
+                      <td colSpan={9} className="px-5 py-3.5 border-t border-[#2a2d36]/70">
+                        <div className="space-y-2">
+                          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#02d2e3]">
+                            TITLE SCENARIO // {d.code}
+                          </div>
+                          {d.scenario_summary && (
+                            <p className="text-xs text-[#d6dee4] leading-relaxed">
+                              {d.scenario_summary}
+                            </p>
+                          )}
+                          {d.required_results && d.required_results.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                              {d.required_results.map((req, idx) => (
+                                <span
+                                  key={`${rowKey}-req-${idx}`}
+                                  className="px-2 py-0.5 border border-[#02d2e3]/40 bg-[#02d2e3]/10 text-[11px] text-[#e6f9fb]"
+                                >
+                                  {req}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
               )
             })}
           </tbody>
@@ -317,10 +402,12 @@ function ConstructorsTable({
   constructors,
   maxRemaining,
   season,
+  favoriteTeam,
 }: {
   constructors: ConstructorStanding[]
   maxRemaining: number
   season: string
+  favoriteTeam?: string | null
 }) {
   return (
     <BracketPanel variant="dark" className="border border-[#2a2d36] overflow-hidden">
@@ -343,6 +430,7 @@ function ConstructorsTable({
               <th className="py-3 px-2 w-12">TREND</th>
               <th className="py-3 px-3">CONSTRUCTOR</th>
               <th className="py-3 px-3 text-right">WINS</th>
+              <th className="py-3 px-3 text-right hidden md:table-cell">PODIUMS</th>
               <th className="py-3 px-3 text-right">GAP</th>
               <th className="py-3 px-3 text-right">PTS</th>
               <th className="py-3 pl-3 pr-4 text-right">TITLE CHANCE</th>
@@ -352,15 +440,18 @@ function ConstructorsTable({
             {constructors.map((c) => {
               const team = getTeamToken(c.team_name)
               const isLeader = c.position === 1
+              const isFav = matchesFavTeam(favoriteTeam, c.team_name)
               return (
                 <tr
                   key={`${c.position}-${c.team_name}`}
                   className={`transition-colors hover:bg-[#1b1d24]/60 ${
                     c.is_champion
                       ? 'pw-gold-shimmer bg-[#D4AF37]/[0.07]'
-                      : isLeader
-                        ? 'bg-[#1b1d24]/40'
-                        : ''
+                      : isFav
+                        ? 'bg-[#02d2e3]/[0.08]'
+                        : isLeader
+                          ? 'bg-[#1b1d24]/40'
+                          : ''
                   }`}
                 >
                   <td className="py-3 pl-4 pr-2 font-display text-base font-bold tabular-nums">
@@ -391,10 +482,18 @@ function ConstructorsTable({
                       {c.is_champion && (
                         <IconTrophy className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
                       )}
+                      {isFav && (
+                        <span className="px-1.5 py-0.5 border border-[#02d2e3]/60 bg-[#02d2e3]/15 text-[9px] font-semibold uppercase tracking-[0.1em] text-[#02d2e3] shrink-0">
+                          FAV
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums">
                     {c.wins}
+                  </td>
+                  <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums hidden md:table-cell">
+                    {c.podiums ?? 0}
                   </td>
                   <td className="py-3 px-3 text-right text-xs text-[#b6c1c8] tabular-nums">
                     {isLeader ? 'LEADER' : `-${c.gap_to_leader ?? 0}`}
@@ -420,27 +519,40 @@ function ConstructorsTable({
 }
 
 export function ChampionshipHub() {
+  const { user, profile } = useAuth()
+  const favoriteDriver = user ? profile?.favorite_driver : null
+  const favoriteTeam = user ? profile?.favorite_team : null
   const [hub, setHub] = useState<ChampionshipHubResponse | null>(null)
+  const [selectedYear, setSelectedYear] = useState<'current' | number>('current')
   const [tab, setTab] = useState<StandingsTab>('drivers')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [retryNonce, setRetryNonce] = useState(0)
 
-  const load = async () => {
-    setLoading(true)
-    setError(null)
-    const data = await api.championshipHub()
-    if (isUnavailable(data)) {
-      setError(data.reason)
-      setLoading(false)
-      return
-    }
-    setHub(data)
-    setLoading(false)
-  }
+  const load = () => setRetryNonce((n) => n + 1)
 
   useEffect(() => {
-    load()
-  }, [])
+    let cancelled = false
+    const run = async () => {
+      setLoading(true)
+      setError(null)
+      const data = await api.championshipHub(
+        selectedYear === 'current' ? undefined : selectedYear,
+      )
+      if (cancelled) return
+      if (isUnavailable(data)) {
+        setError(data.reason)
+        setLoading(false)
+        return
+      }
+      setHub(data)
+      setLoading(false)
+    }
+    run()
+    return () => {
+      cancelled = true
+    }
+  }, [selectedYear, retryNonce])
 
   if (loading) {
     return (
@@ -478,10 +590,17 @@ export function ChampionshipHub() {
         <ContourBackdrop tone="light" />
         <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-12 flex flex-wrap items-end justify-between gap-6">
           <div className="space-y-2">
-            <div className="flex items-center gap-2 text-xs uppercase tracking-[0.14em] text-[rgb(9_10_11/0.6)]">
+            <div className="flex flex-wrap items-center gap-2 text-xs uppercase tracking-[0.14em] text-[rgb(9_10_11/0.6)]">
               <span className="w-2 h-2 bg-[#02d2e3]" aria-hidden="true" />
               <span className="tabular-nums">
                 SEASON_{hub.season} · ROUND {hub.rounds_completed} OF {hub.total_rounds}
+                {hub.rounds_remaining > 0
+                  ? ` · ${hub.rounds_remaining} LEFT${
+                      hub.sprints_remaining > 0
+                        ? ` (${hub.sprints_remaining} SPRINT${hub.sprints_remaining > 1 ? 'S' : ''})`
+                        : ''
+                    }`
+                  : ' · SEASON COMPLETE'}
               </span>
             </div>
             <h1 className="font-display text-5xl sm:text-6xl font-bold uppercase leading-[0.95] tracking-tight text-[#090a0b]">
@@ -490,6 +609,20 @@ export function ChampionshipHub() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Championship season"
+              value={String(selectedYear)}
+              onChange={(e) => {
+                const v = e.target.value
+                setSelectedYear(v === 'current' ? 'current' : Number(v))
+              }}
+              className="h-8 px-2.5 border border-[#dfe5e9] bg-white text-xs font-medium uppercase tracking-[0.08em] text-[#090a0b] focus:border-[#02d2e3] focus:outline-none cursor-pointer"
+            >
+              <option value="current">CURRENT SEASON</option>
+              <option value="2025">2025</option>
+              <option value="2024">2024</option>
+              <option value="2023">2023</option>
+            </select>
             {(
               [
                 { id: 'drivers', label: `DRIVERS (${hub.drivers.length})` },
@@ -557,6 +690,8 @@ export function ChampionshipHub() {
             drivers={hub.drivers}
             maxRemaining={hub.max_driver_points_remaining}
             season={hub.season}
+            favoriteDriver={favoriteDriver}
+            favoriteTeam={favoriteTeam}
           />
         )}
         {tab === 'constructors' && (
@@ -564,6 +699,7 @@ export function ChampionshipHub() {
             constructors={hub.constructors}
             maxRemaining={hub.max_constructor_points_remaining}
             season={hub.season}
+            favoriteTeam={favoriteTeam}
           />
         )}
         {tab === 'split' && (
@@ -573,6 +709,8 @@ export function ChampionshipHub() {
                 drivers={hub.drivers}
                 maxRemaining={hub.max_driver_points_remaining}
                 season={hub.season}
+                favoriteDriver={favoriteDriver}
+                favoriteTeam={favoriteTeam}
               />
             </div>
             <div className="xl:col-span-5">
@@ -580,6 +718,7 @@ export function ChampionshipHub() {
                 constructors={hub.constructors}
                 maxRemaining={hub.max_constructor_points_remaining}
                 season={hub.season}
+                favoriteTeam={favoriteTeam}
               />
             </div>
           </div>

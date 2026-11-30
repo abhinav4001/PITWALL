@@ -384,11 +384,15 @@ def _resample(points: Sequence[tuple[float, float]], count: int) -> list[tuple[f
 # ----------------------------------------------------------------------
 # persistence
 # ----------------------------------------------------------------------
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_OUTLINE_DIR = _PROJECT_ROOT / "data" / "track_outlines"
+
+
 def outline_path(directory: str | Path, circuit: str, year: int) -> Path:
     return Path(directory) / f"{circuit.lower()}_{year}.json"
 
 
-def save_outline(outline: Outline, directory: str | Path = "data/track_outlines") -> Path:
+def save_outline(outline: Outline, directory: str | Path = DEFAULT_OUTLINE_DIR) -> Path:
     path = outline_path(directory, outline.circuit, outline.year)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")

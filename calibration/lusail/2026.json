@@ -1,0 +1,34 @@
+{
+  "circuit": "Lusail",
+  "year": 2026,
+  "pit_loss_s": 23.72,
+  "fuel_burn_rate_kg_per_lap": 1.5,
+  "fuel_effect_s_per_kg": 0.05,
+  "sc_probability": 0.0,
+  "tyre_cliff_soft": 999.0,
+  "tyre_cliff_medium": 999.0,
+  "tyre_cliff_hard": 999.0,
+  "base_pace_s": 88.493,
+  "degradation": {
+    "MEDIUM": [
+      0.10309,
+      0.0,
+      999.0
+    ],
+    "HARD": [
+      0.07552,
+      0.0,
+      999.0
+    ]
+  },
+  "compound_offset": {
+    "MEDIUM": 0.6023,
+    "HARD": 0.0
+  },
+  "compound_offset_agreement": 0.579,
+  "compound_offset_samples": 19,
+  "degradation_max_age": 26,
+  "fit_residual_rms_s": 0.8868,
+  "fit_laps_used": 1015,
+  "source": "fitted from OpenF1 session 11428"
+}

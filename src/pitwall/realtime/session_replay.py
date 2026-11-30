@@ -695,7 +695,10 @@ class SessionReplayer:
     def _load_laps(rows: list[dict[str, Any]]) -> dict[int, list[dict[str, Any]]]:
         out: dict[int, list[dict[str, Any]]] = {}
         for row in rows:
-            number = int(row["driver_number"])
+            dn = row.get("driver_number")
+            if dn is None:
+                continue
+            number = int(dn)
             out.setdefault(number, []).append(row)
         for values in out.values():
             values.sort(key=lambda r: int(r.get("lap_number") or 0))
@@ -705,15 +708,29 @@ class SessionReplayer:
     def _load_stints(rows: list[dict[str, Any]]) -> dict[int, list[dict[str, Any]]]:
         out: dict[int, list[dict[str, Any]]] = {}
         for row in rows:
-            out.setdefault(int(row["driver_number"]), []).append(row)
+            dn = row.get("driver_number")
+            if dn is None:
+                continue
+            out.setdefault(int(dn), []).append(row)
         return out
 
     @staticmethod
     def _load_positions(rows: list[dict[str, Any]]) -> dict[int, list[tuple[int, int]]]:
         out: dict[int, list[tuple[int, int]]] = {}
         for row in rows:
-            when = int(datetime.fromisoformat(row["date"]).timestamp() * 1e9)
-            out.setdefault(int(row["driver_number"]), []).append((when, int(row["position"])))
+            raw_date = row.get("date")
+            dn = row.get("driver_number")
+            pos = row.get("position")
+            if not raw_date or dn is None or pos is None:
+                continue
+            try:
+                dt = datetime.fromisoformat(str(raw_date).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=UTC)
+                when = int(dt.timestamp() * 1e9)
+            except ValueError:
+                continue
+            out.setdefault(int(dn), []).append((when, int(pos)))
         for values in out.values():
             values.sort()
         return out

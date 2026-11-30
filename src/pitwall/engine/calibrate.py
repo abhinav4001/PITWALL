@@ -327,10 +327,15 @@ def fit_calibration(session_key: int, base: str | Path) -> CircuitCalibration:
     # --- index the stints so every lap knows its compound and tyre age -----
     stints_by_driver: dict[int, list[tuple[int, str, int, int]]] = {}
     for stint in stints:
-        stints_by_driver.setdefault(int(stint["driver_number"]), []).append(
+        dn = stint.get("driver_number")
+        lap_start = stint.get("lap_start")
+        compound = stint.get("compound")
+        if dn is None or lap_start is None or not compound:
+            continue
+        stints_by_driver.setdefault(int(dn), []).append(
             (
-                int(stint["lap_start"]),
-                str(stint["compound"]).upper(),
+                int(lap_start),
+                str(compound).upper(),
                 int(stint.get("tyre_age_at_start") or 0),
                 int(stint.get("lap_end") or 10_000),
             )

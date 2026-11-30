@@ -112,3 +112,45 @@ async def test_jolpica_caches_standings_on_disk_and_memory(tmp_path) -> None:
     assert first["round"] == 17
     assert second == first
     assert len(recorder.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_jolpica_qualifying_and_sprint_results(tmp_path) -> None:
+    quali_payload = {
+        "MRData": {
+            "total": "1",
+            "RaceTable": {
+                "Races": [
+                    {
+                        "round": "1",
+                        "QualifyingResults": [
+                            {
+                                "position": "1",
+                                "number": "1",
+                                "Driver": {
+                                    "code": "VER",
+                                    "givenName": "Max",
+                                    "familyName": "Verstappen",
+                                },
+                                "Constructor": {"name": "Red Bull"},
+                                "Q1": "1:28.100",
+                                "Q2": "1:27.500",
+                                "Q3": "1:27.100",
+                            }
+                        ],
+                    }
+                ]
+            },
+        }
+    }
+    sprint_empty = {"MRData": {"total": "0", "RaceTable": {"Races": []}}}
+    recorder = _Recorder(
+        [httpx.Response(200, json=quali_payload), httpx.Response(200, json=sprint_empty)]
+    )
+    async with _client(recorder, tmp_path) as client:
+        quali = await client.get_qualifying_results(2026, 1)
+        sprint = await client.get_sprint_results(2026, 1)
+
+    assert len(quali) == 1
+    assert quali[0]["QualifyingResults"][0]["Q3"] == "1:27.100"
+    assert sprint == []

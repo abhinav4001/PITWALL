@@ -47,8 +47,11 @@ class CircuitCalibration(BaseModel):
     source: str = "uncalibrated"
 
 
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
 def get_calibration_dir() -> Path:
-    calib_dir = Path("calibration")
+    calib_dir = _PROJECT_ROOT / "calibration"
     calib_dir.mkdir(parents=True, exist_ok=True)
     return calib_dir
 

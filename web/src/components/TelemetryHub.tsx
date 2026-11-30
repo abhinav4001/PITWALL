@@ -11,6 +11,7 @@ import {
   type TelemetrySummaryResponse,
   type TelemetryWeekend,
 } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import { TyreStrategyPanel } from './TyreStrategyPanel'
 import { BracketPanel } from './ui/BracketPanel'
 import { ChamferButton } from './ui/ChamferButton'
@@ -177,12 +178,25 @@ function TelemetryChannelChart({
   )
 }
 
+function matchesFavDriver(fav: string | null | undefined, code: string, fullName: string): boolean {
+  const f = fav?.trim().toLowerCase()
+  if (!f) return false
+  const c = code.trim().toLowerCase()
+  const n = fullName.trim().toLowerCase()
+  if (f === c || f === n) return true
+  const last = f.split(/\s+/).pop() ?? ''
+  return last.length >= 3 && n.includes(last)
+}
+
 export function TelemetryHub() {
+  const { user, profile } = useAuth()
+  const favoriteDriver = user ? profile?.favorite_driver : null
   const [year, setYear] = useState<number>(2026)
   const [years, setYears] = useState<number[]>([2026, 2025, 2024, 2023])
   const [weekends, setWeekends] = useState<TelemetryWeekend[]>([])
   const [selectedMeetingKey, setSelectedMeetingKey] = useState<number | null>(null)
   const [selectedSessionKey, setSelectedSessionKey] = useState<number | null>(null)
+  const [summaryRetryNonce, setSummaryRetryNonce] = useState(0)
 
   const [summary, setSummary] = useState<TelemetrySummaryResponse | null>(null)
   const [driver1Num, setDriver1Num] = useState<number | null>(null)
@@ -272,7 +286,7 @@ export function TelemetryHub() {
     return () => {
       cancelled = true
     }
-  }, [selectedSessionKey])
+  }, [selectedSessionKey, summaryRetryNonce])
 
   const driver1: TelemetryDriver | null = useMemo(
     () => summary?.drivers.find((d) => d.driver_number === driver1Num) ?? null,
@@ -282,6 +296,12 @@ export function TelemetryHub() {
     () => summary?.drivers.find((d) => d.driver_number === driver2Num) ?? null,
     [summary, driver2Num],
   )
+  const favDriverRow = useMemo(() => {
+    if (!summary || !favoriteDriver) return null
+    return (
+      summary.drivers.find((d) => matchesFavDriver(favoriteDriver, d.code, d.full_name)) ?? null
+    )
+  }, [summary, favoriteDriver])
 
   const lap1: TelemetryLap | null = useMemo(
     () => driver1?.laps.find((l) => l.lap_number === lap1Num) ?? driver1?.best_lap_obj ?? null,
@@ -441,6 +461,7 @@ export function TelemetryHub() {
               <div className="ml-auto flex flex-wrap items-center gap-4 text-xs uppercase tracking-[0.1em] text-[#b6c1c8] tabular-nums">
                 <span>AIR {summary.weather.air_temperature ?? '—'}°C</span>
                 <span>TRACK {summary.weather.track_temperature ?? '—'}°C</span>
+                <span>HUM {summary.weather.humidity ?? '—'}%</span>
                 <span>WIND {summary.weather.wind_speed ?? '—'} M/S</span>
                 {Boolean(summary.weather.rainfall) && <Badge variant="warning">WET</Badge>}
               </div>
@@ -472,6 +493,12 @@ export function TelemetryHub() {
         <TyreStrategyPanel sessionKey={selectedSessionKey} />
       ) : loadingSummary ? (
         <Skeleton className="h-96" />
+      ) : error && !summary ? (
+        <ErrorState
+          title="Could not load session telemetry"
+          reason={error}
+          onRetry={() => setSummaryRetryNonce((n) => n + 1)}
+        />
       ) : !summary ? (
         <EmptyState
           title="No session data available"
@@ -486,11 +513,33 @@ export function TelemetryHub() {
                 <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
                   TELEMETRY COMPARISON
                 </h2>
-                {hoverT !== null && (
-                  <span className="text-xs font-medium uppercase tracking-[0.1em] text-[#02d2e3] tabular-nums">
-                    T = {hoverT.toFixed(2)}S
-                  </span>
-                )}
+                <div className="flex items-center gap-2.5">
+                  {favDriverRow && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDriver1Num(favDriverRow.driver_number)
+                        setLap1Num(
+                          favDriverRow.best_lap_obj?.lap_number ??
+                            favDriverRow.laps[0]?.lap_number ??
+                            null,
+                        )
+                      }}
+                      className={`px-2 py-0.5 border text-[10px] font-semibold uppercase tracking-[0.1em] cursor-pointer transition-colors ${
+                        driver1Num === favDriverRow.driver_number
+                          ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b]'
+                          : 'border-[#02d2e3]/60 bg-[#02d2e3]/10 text-[#02d2e3] hover:bg-[#02d2e3]/20'
+                      }`}
+                    >
+                      FAV · {favDriverRow.code}
+                    </button>
+                  )}
+                  {hoverT !== null && (
+                    <span className="text-xs font-medium uppercase tracking-[0.1em] text-[#02d2e3] tabular-nums">
+                      T = {hoverT.toFixed(2)}S
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Driver & Lap Selectors */}
@@ -536,6 +585,22 @@ export function TelemetryHub() {
                       ))}
                     </select>
                   </div>
+                  {lap1 && (
+                    <div className="grid grid-cols-4 gap-1.5 pt-1 text-[10px] uppercase tracking-[0.08em] tabular-nums">
+                      <span className={sectorClass(lap1.s1_status)}>
+                        S1 {lap1.s1 != null ? lap1.s1.toFixed(2) : '—'}
+                      </span>
+                      <span className={sectorClass(lap1.s2_status)}>
+                        S2 {lap1.s2 != null ? lap1.s2.toFixed(2) : '—'}
+                      </span>
+                      <span className={sectorClass(lap1.s3_status)}>
+                        S3 {lap1.s3 != null ? lap1.s3.toFixed(2) : '—'}
+                      </span>
+                      <span className="text-right text-[#02d2e3]">
+                        {lap1.st_speed != null ? `${lap1.st_speed} km/h` : '—'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="border border-[#2a2d36] bg-[#1b1d24] p-3 space-y-2">
@@ -588,6 +653,22 @@ export function TelemetryHub() {
                       </select>
                     )}
                   </div>
+                  {driver2 && lap2 && (
+                    <div className="grid grid-cols-4 gap-1.5 pt-1 text-[10px] uppercase tracking-[0.08em] tabular-nums">
+                      <span className={sectorClass(lap2.s1_status)}>
+                        S1 {lap2.s1 != null ? lap2.s1.toFixed(2) : '—'}
+                      </span>
+                      <span className={sectorClass(lap2.s2_status)}>
+                        S2 {lap2.s2 != null ? lap2.s2.toFixed(2) : '—'}
+                      </span>
+                      <span className={sectorClass(lap2.s3_status)}>
+                        S3 {lap2.s3 != null ? lap2.s3.toFixed(2) : '—'}
+                      </span>
+                      <span className="text-right text-[#b6c1c8]">
+                        {lap2.st_speed != null ? `${lap2.st_speed} km/h` : '—'}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -728,6 +809,9 @@ export function TelemetryHub() {
                   <tr>
                     <th className="py-2.5 pl-3 pr-1.5">POS</th>
                     <th className="py-2.5 px-2">DRIVER</th>
+                    <th className="py-2.5 px-1.5 text-right hidden md:table-cell">LAPS</th>
+                    <th className="py-2.5 px-1.5 text-right hidden sm:table-cell">GAP</th>
+                    <th className="py-2.5 px-1.5 text-right hidden lg:table-cell">INT</th>
                     <th className="py-2.5 px-2 text-right">BEST</th>
                     <th className="py-2.5 px-1.5 text-right">S1</th>
                     <th className="py-2.5 px-1.5 text-right">S2</th>
@@ -739,6 +823,22 @@ export function TelemetryHub() {
                     const isD1 = d.driver_number === driver1Num
                     const isD2 = d.driver_number === driver2Num
                     const best = d.best_lap_obj
+                    const gapText =
+                      d.position === 1
+                        ? 'LEADER'
+                        : typeof d.gap_to_leader === 'number'
+                          ? `+${d.gap_to_leader.toFixed(3)}`
+                          : d.gap_to_leader != null && String(d.gap_to_leader).trim() !== ''
+                            ? String(d.gap_to_leader)
+                            : '—'
+                    const intText =
+                      d.position === 1
+                        ? '—'
+                        : typeof d.interval === 'number'
+                          ? `+${d.interval.toFixed(3)}`
+                          : d.interval != null && String(d.interval).trim() !== ''
+                            ? String(d.interval)
+                            : '—'
                     return (
                       <tr
                         key={d.driver_number}
@@ -773,6 +873,15 @@ export function TelemetryHub() {
                               </span>
                             )}
                           </div>
+                        </td>
+                        <td className="py-2.5 px-1.5 text-right text-[#b6c1c8] tabular-nums hidden md:table-cell">
+                          {d.laps_completed ?? '—'}
+                        </td>
+                        <td className="py-2.5 px-1.5 text-right text-[#b6c1c8] tabular-nums hidden sm:table-cell">
+                          {gapText}
+                        </td>
+                        <td className="py-2.5 px-1.5 text-right text-[#b6c1c8] tabular-nums hidden lg:table-cell">
+                          {intText}
                         </td>
                         <td className="py-2.5 px-2 text-right font-medium text-white tabular-nums">
                           {formatLapTime(d.best_lap_s)}

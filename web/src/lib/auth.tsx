@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
 import { supabase, supabaseConfigured, type UserProfile } from './supabase'
 
@@ -11,6 +11,7 @@ interface AuthContextValue {
   session: Session | null
   profile: UserProfile | null
   loading: boolean
+  passwordRecovery: boolean
   supabaseConfigured: boolean
   signInWithPassword: (email: string, password: string) => Promise<AuthResult>
   signUpWithPassword: (
@@ -20,6 +21,7 @@ interface AuthContextValue {
   ) => Promise<AuthResult & { needsEmailConfirmation?: boolean }>
   signInWithGoogle: () => Promise<AuthResult>
   resetPasswordForEmail: (email: string) => Promise<AuthResult>
+  updatePassword: (password: string) => Promise<AuthResult>
   updateProfile: (patch: {
     display_name?: string | null
     favorite_driver?: string | null
@@ -77,6 +79,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [loading, setLoading] = useState<boolean>(supabaseConfigured)
+  const [passwordRecovery, setPasswordRecovery] = useState<boolean>(false)
+  const profileReqIdRef = useRef(0)
 
   useEffect(() => {
     if (!supabase) {
@@ -86,17 +90,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     let active = true
 
+    const syncSession = async (nextSession: Session | null) => {
+      const reqId = ++profileReqIdRef.current
+      if (!active) return
+      setSession(nextSession)
+      setUser(nextSession?.user ?? null)
+      if (nextSession?.user) {
+        const prof = await fetchOrInitProfile(nextSession.user)
+        if (active && reqId === profileReqIdRef.current) {
+          setProfile(prof)
+        }
+      } else {
+        setProfile(null)
+      }
+    }
+
     supabase.auth
       .getSession()
       .then(async ({ data }) => {
-        if (!active) return
-        const nextSession = data.session ?? null
-        setSession(nextSession)
-        setUser(nextSession?.user ?? null)
-        if (nextSession?.user) {
-          const prof = await fetchOrInitProfile(nextSession.user)
-          if (active) setProfile(prof)
-        } else {
+        await syncSession(data.session ?? null)
+      })
+      .catch(() => {
+        if (active) {
+          setSession(null)
+          setUser(null)
           setProfile(null)
         }
       })
@@ -104,17 +121,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (active) setLoading(false)
       })
 
-    const { data: sub } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+    const { data: sub } = supabase.auth.onAuthStateChange(async (event, nextSession) => {
       if (!active) return
-      setSession(nextSession)
-      setUser(nextSession?.user ?? null)
-      if (nextSession?.user) {
-        const prof = await fetchOrInitProfile(nextSession.user)
-        if (active) setProfile(prof)
-      } else {
-        setProfile(null)
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecovery(true)
+      } else if (event === 'SIGNED_OUT') {
+        setPasswordRecovery(false)
       }
-      setLoading(false)
+      await syncSession(nextSession)
+      if (active) setLoading(false)
     })
 
     return () => {
@@ -127,8 +142,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       return { error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
     }
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
-    return { error: error?.message ?? null }
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email, password })
+      return { error: error?.message ?? null }
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'Unable to sign in.' }
+    }
   }, [])
 
   const signUpWithPassword = useCallback(
@@ -136,17 +155,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!supabase) {
         return { error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
       }
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: displayName ? { full_name: displayName } : undefined,
-          emailRedirectTo: `${window.location.origin}/login`,
-        },
-      })
-      if (error) return { error: error.message }
-      const needsEmailConfirmation = !data.session
-      return { error: null, needsEmailConfirmation }
+      try {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: displayName ? { full_name: displayName } : undefined,
+            emailRedirectTo: `${window.location.origin}/login`,
+          },
+        })
+        if (error) return { error: error.message }
+        const needsEmailConfirmation = !data.session
+        return { error: null, needsEmailConfirmation }
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Unable to sign up.' }
+      }
     },
     [],
   )
@@ -155,23 +178,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       return { error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
     }
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: window.location.origin,
-      },
-    })
-    return { error: error?.message ?? null }
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin,
+        },
+      })
+      return { error: error?.message ?? null }
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'Unable to start Google sign-in.' }
+    }
   }, [])
 
   const resetPasswordForEmail = useCallback(async (email: string) => {
     if (!supabase) {
       return { error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
     }
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/login`,
-    })
-    return { error: error?.message ?? null }
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/login`,
+      })
+      return { error: error?.message ?? null }
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'Unable to send reset email.' }
+    }
+  }, [])
+
+  const updatePassword = useCallback(async (password: string) => {
+    if (!supabase) {
+      return { error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
+    }
+    try {
+      const { error } = await supabase.auth.updateUser({ password })
+      if (!error) setPasswordRecovery(false)
+      return { error: error?.message ?? null }
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : 'Unable to update password.' }
+    }
   }, [])
 
   const updateProfile = useCallback(
@@ -183,53 +227,76 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!supabase || !user) {
         return { error: 'You must be signed in to update your profile.' }
       }
-      const { data, error } = await supabase
-        .from('profiles')
-        .upsert(
-          {
-            id: user.id,
-            email: user.email ?? null,
-            ...patch,
-          },
-          { onConflict: 'id' },
-        )
-        .select('*')
-        .maybeSingle()
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .upsert(
+            {
+              id: user.id,
+              email: user.email ?? null,
+              ...patch,
+            },
+            { onConflict: 'id' },
+          )
+          .select('*')
+          .maybeSingle()
 
-      if (error) return { error: error.message }
-      if (data) setProfile(data as UserProfile)
-      return { error: null }
+        if (error) return { error: error.message }
+        if (data) setProfile(data as UserProfile)
+        return { error: null }
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Unable to update profile.' }
+      }
     },
     [user],
   )
 
   const signOut = useCallback(async () => {
+    profileReqIdRef.current += 1
+    setPasswordRecovery(false)
     if (!supabase) return
-    await supabase.auth.signOut()
-    setSession(null)
-    setUser(null)
-    setProfile(null)
+    try {
+      await supabase.auth.signOut()
+    } finally {
+      setSession(null)
+      setUser(null)
+      setProfile(null)
+    }
   }, [])
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        session,
-        profile,
-        loading,
-        supabaseConfigured,
-        signInWithPassword,
-        signUpWithPassword,
-        signInWithGoogle,
-        resetPasswordForEmail,
-        updateProfile,
-        signOut,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo(
+    () => ({
+      user,
+      session,
+      profile,
+      loading,
+      passwordRecovery,
+      supabaseConfigured,
+      signInWithPassword,
+      signUpWithPassword,
+      signInWithGoogle,
+      resetPasswordForEmail,
+      updatePassword,
+      updateProfile,
+      signOut,
+    }),
+    [
+      user,
+      session,
+      profile,
+      loading,
+      passwordRecovery,
+      signInWithPassword,
+      signUpWithPassword,
+      signInWithGoogle,
+      resetPasswordForEmail,
+      updatePassword,
+      updateProfile,
+      signOut,
+    ],
   )
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
 export function useAuth(): AuthContextValue {

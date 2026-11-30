@@ -53,6 +53,19 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
     setFavoriteTeam(profile?.favorite_team ?? '')
   }, [profile, user])
 
+  if (loading && !user) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16">
+        <BracketPanel variant="dark" className="border border-[#2a2d36] p-8 text-center">
+          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#02d2e3] mb-2">
+            PADDOCK PROFILE // LOADING
+          </div>
+          <p className="text-sm text-[#b6c1c8]">Loading your profile preferences...</p>
+        </BracketPanel>
+      </div>
+    )
+  }
+
   if (!loading && !user) {
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16">
@@ -85,14 +98,19 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
     setSaving(true)
     setStatusMsg(null)
     setErrorMsg(null)
-    const res = await updateProfile({
-      display_name: displayName.trim() || null,
-      favorite_driver: favoriteDriver.trim() || null,
-      favorite_team: favoriteTeam.trim() || null,
-    })
-    if (res.error) setErrorMsg(res.error)
-    else setStatusMsg('Profile & favorites saved.')
-    setSaving(false)
+    try {
+      const res = await updateProfile({
+        display_name: displayName.trim() || null,
+        favorite_driver: favoriteDriver.trim() || null,
+        favorite_team: favoriteTeam.trim() || null,
+      })
+      if (res.error) setErrorMsg(res.error)
+      else setStatusMsg('Profile & favorites saved.')
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save profile.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (

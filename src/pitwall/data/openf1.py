@@ -39,7 +39,7 @@ import json
 import logging
 import random
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +47,9 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_DEFAULT_CACHE_DIR = _PROJECT_ROOT / "data" / "cache" / "openf1"
+_MAX_MEM_CACHE = 512
 BASE_URL = "https://api.openf1.org/v1"
 
 #: Endpoints that return a very large payload for a whole session and
@@ -103,9 +106,10 @@ class _Throttle:
                 self._min_window.append(now)
                 return
 
-    def penalise(self, seconds: float) -> None:
+    async def penalise(self, seconds: float) -> None:
         """Push the next request further out after a 429."""
-        self._next_allowed = max(self._next_allowed, time.monotonic() + seconds)
+        async with self._lock:
+            self._next_allowed = max(self._next_allowed, time.monotonic() + seconds)
 
 
 class OpenF1Client:
@@ -114,7 +118,7 @@ class OpenF1Client:
     def __init__(
         self,
         *,
-        cache_dir: str | Path = "data/cache/openf1",
+        cache_dir: str | Path = _DEFAULT_CACHE_DIR,
         min_interval: float = 0.35,
         max_per_second: int = 3,
         max_per_minute: int = 30,
@@ -130,7 +134,9 @@ class OpenF1Client:
             max_per_second=max_per_second,
             max_per_minute=max_per_minute,
         )
-        self._mem_cache: dict[Path, tuple[float, list[dict[str, Any]] | dict[str, Any]]] = {}
+        self._mem_cache: OrderedDict[Path, tuple[float, list[dict[str, Any]] | dict[str, Any]]] = (
+            OrderedDict()
+        )
         self._client = httpx.AsyncClient(
             timeout=timeout,
             headers={"User-Agent": user_agent},
@@ -158,6 +164,14 @@ class OpenF1Client:
         digest = hashlib.sha1(f"{endpoint}|{payload}".encode()).hexdigest()
         return self.cache_dir / f"{endpoint}_{digest[:20]}.json"
 
+    def _cache_set(
+        self, key: Path, ts: float, value: list[dict[str, Any]] | dict[str, Any]
+    ) -> None:
+        self._mem_cache[key] = (ts, value)
+        self._mem_cache.move_to_end(key)
+        while len(self._mem_cache) > _MAX_MEM_CACHE:
+            self._mem_cache.popitem(last=False)
+
     async def _request(
         self,
         endpoint: str,
@@ -179,6 +193,7 @@ class OpenF1Client:
         if use_cache and cache_file in self._mem_cache:
             ts, cached = self._mem_cache[cache_file]
             if ttl is None or (time.time() - ts) <= ttl:
+                self._mem_cache.move_to_end(cache_file)
                 return cached
 
         if use_cache and cache_file.exists():
@@ -187,7 +202,7 @@ class OpenF1Client:
                 try:
                     with cache_file.open(encoding="utf-8") as handle:
                         cached = json.load(handle)
-                    self._mem_cache[cache_file] = (cache_file.stat().st_mtime, cached)
+                    self._cache_set(cache_file, cache_file.stat().st_mtime, cached)
                     return cached
                 except (OSError, json.JSONDecodeError):
                     logger.warning("openf1: unreadable cache %s", cache_file)
@@ -204,7 +219,7 @@ class OpenF1Client:
                 continue
 
             if response.status_code == 429:
-                self._throttle.penalise(delay)
+                await self._throttle.penalise(delay)
                 logger.warning("openf1: 429 on %s, backing off %.1fs", endpoint, delay)
                 await asyncio.sleep(delay + random.uniform(0, 0.5))
                 delay *= 2
@@ -230,7 +245,7 @@ class OpenF1Client:
                 return None
 
             if use_cache:
-                self._mem_cache[cache_file] = (time.time(), data)
+                self._cache_set(cache_file, time.time(), data)
                 try:
                     with cache_file.open("w", encoding="utf-8") as handle:
                         json.dump(data, handle)

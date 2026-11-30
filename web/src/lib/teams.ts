@@ -44,7 +44,7 @@ export const TEAM_TOKENS: Record<string, TeamToken> = {
     name: 'Aston Martin',
     shortName: 'AST',
     color: '#229971',
-    logo: '/teams/aston_martin.jpg',
+    logo: '/teams/aston.jpg',
   },
   alpine: {
     id: 'alpine',

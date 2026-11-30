@@ -329,10 +329,17 @@ class PitWallEngine:
         # --- pace against the car we are fighting ------------------------
         pace = PaceState()
         if rival is not None:
+            d_gap = getattr(driver, "gap_to_leader", None)
+            r_gap = getattr(rival, "gap_to_leader", None)
+            gap_to_rival = (
+                round(abs(float(d_gap) - float(r_gap)), 3)
+                if d_gap is not None and r_gap is not None
+                else None
+            )
             pace = PaceState(
                 rival_code=getattr(rival, "code", None),
                 rival_driver_number=getattr(rival, "driver_number", None),
-                gap_to_rival_s=getattr(rival, "gap_to_leader", None),
+                gap_to_rival_s=gap_to_rival,
                 reference="model_expected",
             )
             delta = self._pace_delta(frame, driver, rival)

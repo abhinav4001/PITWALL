@@ -6,7 +6,7 @@ import { BracketPanel } from './ui/BracketPanel'
 import { ChamferButton } from './ui/ChamferButton'
 import { ContourBackdrop } from './ui/ContourBackdrop'
 
-export type AuthMode = 'signin' | 'signup' | 'forgot'
+export type AuthMode = 'signin' | 'signup' | 'forgot' | 'recovery'
 
 function GoogleGIcon() {
   return (
@@ -40,14 +40,16 @@ export function AuthPage({
 }) {
   const {
     user,
+    passwordRecovery,
     supabaseConfigured,
     signInWithPassword,
     signUpWithPassword,
     signInWithGoogle,
     resetPasswordForEmail,
+    updatePassword,
   } = useAuth()
 
-  const [mode, setMode] = useState<AuthMode>(initialMode)
+  const [mode, setMode] = useState<AuthMode>(passwordRecovery ? 'recovery' : initialMode)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -58,16 +60,20 @@ export function AuthPage({
   const [notice, setNotice] = useState<string | null>(null)
 
   useEffect(() => {
+    if (passwordRecovery) {
+      setMode('recovery')
+      return
+    }
     setMode(initialMode)
     setError(null)
     setNotice(null)
-  }, [initialMode])
+  }, [initialMode, passwordRecovery])
 
   useEffect(() => {
-    if (user) {
+    if (user && !passwordRecovery && mode !== 'recovery') {
       onNavigate('home')
     }
-  }, [user, onNavigate])
+  }, [user, passwordRecovery, mode, onNavigate])
 
   const switchMode = (next: AuthMode) => {
     setMode(next)
@@ -78,6 +84,12 @@ export function AuthPage({
   }
 
   const validate = (): string | null => {
+    if (mode === 'recovery') {
+      if (password.length < 6) {
+        return 'Password must be at least 6 characters.'
+      }
+      return null
+    }
     const trimmed = email.trim()
     if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
       return 'Enter a valid email address.'
@@ -100,47 +112,68 @@ export function AuthPage({
     }
 
     setSubmitting(true)
-    if (mode === 'signin') {
-      const res = await signInWithPassword(email.trim(), password)
-      if (res.error) setError(res.error)
-      else onNavigate('home')
-    } else if (mode === 'signup') {
-      const res = await signUpWithPassword(email.trim(), password, displayName.trim() || undefined)
-      if (res.error) {
-        setError(res.error)
-      } else if (res.needsEmailConfirmation) {
-        setNotice('Account created. Check your inbox to confirm your email before signing in.')
+    try {
+      if (mode === 'recovery') {
+        const res = await updatePassword(password)
+        if (res.error) {
+          setError(res.error)
+        } else {
+          setPassword('')
+          setNotice('Password updated. Redirecting to PitWall...')
+          onNavigate('home')
+        }
+      } else if (mode === 'signin') {
+        const res = await signInWithPassword(email.trim(), password)
+        if (res.error) setError(res.error)
+        else onNavigate('home')
+      } else if (mode === 'signup') {
+        const res = await signUpWithPassword(email.trim(), password, displayName.trim() || undefined)
+        if (res.error) {
+          setError(res.error)
+        } else if (res.needsEmailConfirmation) {
+          setNotice('Account created. Check your inbox to confirm your email before signing in.')
+        } else {
+          onNavigate('home')
+        }
       } else {
-        onNavigate('home')
+        const res = await resetPasswordForEmail(email.trim())
+        if (res.error) {
+          setError(res.error)
+        } else {
+          setNotice('Password reset link sent. Check your email inbox.')
+        }
       }
-    } else {
-      const res = await resetPasswordForEmail(email.trim())
-      if (res.error) {
-        setError(res.error)
-      } else {
-        setNotice('Password reset link sent. Check your email inbox.')
-      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication request failed.')
+    } finally {
+      setSubmitting(false)
     }
-    setSubmitting(false)
   }
 
   const handleGoogle = async () => {
     setError(null)
     setNotice(null)
     setGoogleLoading(true)
-    const res = await signInWithGoogle()
-    if (res.error) {
-      setError(res.error)
+    try {
+      const res = await signInWithGoogle()
+      if (res.error) {
+        setError(res.error)
+        setGoogleLoading(false)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google sign-in failed.')
       setGoogleLoading(false)
     }
   }
 
   const headline =
-    mode === 'signin'
-      ? "LET'S GET YOU SIGNED IN"
-      : mode === 'signup'
-        ? 'CREATE YOUR PITWALL ACCOUNT'
-        : 'RESET PASSWORD'
+    mode === 'recovery'
+      ? 'SET NEW PASSWORD'
+      : mode === 'signin'
+        ? "LET'S GET YOU SIGNED IN"
+        : mode === 'signup'
+          ? 'CREATE YOUR PITWALL ACCOUNT'
+          : 'RESET PASSWORD'
 
   return (
     <div className="relative min-h-screen bg-[#f7fafb] text-[#090a0b] flex flex-col overflow-hidden">
@@ -226,7 +259,7 @@ export function AuthPage({
               </div>
             )}
 
-            {mode !== 'forgot' && (
+            {mode !== 'forgot' && mode !== 'recovery' && (
               <>
                 <button
                   type="button"
@@ -273,26 +306,28 @@ export function AuthPage({
                 </div>
               )}
 
-              <div>
-                <label
-                  htmlFor="auth-email"
-                  className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.65)] mb-1.5"
-                >
-                  EMAIL <span className="text-[#0196a3]">*</span>
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="driver@pitwall.app"
-                  className="w-full h-11 px-3.5 bg-[#f7fafb] border border-[#dfe5e9] text-sm text-[#090a0b] placeholder:text-[rgb(9_10_11/0.35)] focus:outline-none focus:border-[#02d2e3] focus:ring-1 focus:ring-[#02d2e3] transition-colors"
-                />
-              </div>
+              {mode !== 'recovery' && (
+                <div>
+                  <label
+                    htmlFor="auth-email"
+                    className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.65)] mb-1.5"
+                  >
+                    EMAIL <span className="text-[#0196a3]">*</span>
+                  </label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="driver@pitwall.app"
+                    className="w-full h-11 px-3.5 bg-[#f7fafb] border border-[#dfe5e9] text-sm text-[#090a0b] placeholder:text-[rgb(9_10_11/0.35)] focus:outline-none focus:border-[#02d2e3] focus:ring-1 focus:ring-[#02d2e3] transition-colors"
+                  />
+                </div>
+              )}
 
-              {mode !== 'forgot' && (
+              {mode !== 'forgot' && mode !== 'recovery' && (
                 <div>
                   <label
                     htmlFor="auth-password"
@@ -350,11 +385,13 @@ export function AuthPage({
                 >
                   {submitting
                     ? 'PROCESSING...'
-                    : mode === 'signin'
-                      ? 'SIGN IN'
-                      : mode === 'signup'
-                        ? 'CREATE ACCOUNT'
-                        : 'SEND RESET LINK'}
+                    : mode === 'recovery'
+                      ? 'UPDATE PASSWORD'
+                      : mode === 'signin'
+                        ? 'SIGN IN'
+                        : mode === 'signup'
+                          ? 'CREATE ACCOUNT'
+                          : 'SEND RESET LINK'}
                 </ChamferButton>
               </div>
             </form>

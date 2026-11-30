@@ -48,7 +48,37 @@ def _build_spec(
     pit_lap: int,
     second_compound: str,
     second_pit_lap: int,
+    third_compound: str = "HARD",
 ) -> StrategySpec:
+    if second_pit_lap < total_laps:
+        return StrategySpec(
+            strategy_id=(
+                f"two-stop-{_compound_letter(compound)}"
+                f"-{_compound_letter(second_compound)}"
+                f"-{_compound_letter(third_compound)}"
+            ),
+            driver_number=driver_number,
+            stints=(
+                StintSpec(
+                    compound=compound,
+                    start_lap=1,
+                    end_lap=pit_lap,
+                    pit_lap=pit_lap,
+                ),
+                StintSpec(
+                    compound=second_compound,
+                    start_lap=pit_lap + 1,
+                    end_lap=second_pit_lap,
+                    pit_lap=second_pit_lap,
+                ),
+                StintSpec(
+                    compound=third_compound,
+                    start_lap=second_pit_lap + 1,
+                    end_lap=total_laps,
+                    pit_lap=None,
+                ),
+            ),
+        )
     return StrategySpec(
         strategy_id=f"one-stop-{_compound_letter(compound)}",
         driver_number=driver_number,
@@ -63,7 +93,7 @@ def _build_spec(
                 compound=second_compound,
                 start_lap=pit_lap + 1,
                 end_lap=total_laps,
-                pit_lap=second_pit_lap,
+                pit_lap=None,
             ),
         ),
     )
@@ -113,26 +143,28 @@ async def answer_question(request: Any, state: Any) -> dict[str, Any]:
     # The live pit-wall report carries the current tyre state, the pace
     # against the car ahead and the ranked strategies.
     report: PitWallReport | None = None
-    if state.loop is not None and state.loop.engine is not None:
-        frame = replayer.frame(replay_speed=state.replay_speed)
-        driver = next(
-            (d for d in frame.drivers if d.driver_number == driver_number), None
-        )
-        if driver is not None:
-            rival = state.loop._rival_for(frame, driver)  # noqa: SLF001
-            report = state.loop.engine.build_report(
-                frame=frame,
-                driver_number=driver_number,
-                elapsed_s=replayer.elapsed_race_time(driver_number, driver.lap or 1),
-                stint=replayer.stint_for(driver_number, driver.lap),
-                rival=rival,
-                driver_pace=replayer.driver_pace(driver_number, driver.lap),
-                rival_pace=(
-                    replayer.driver_pace(rival.driver_number, rival.lap)
-                    if rival is not None
-                    else None
-                ),
+    loop = getattr(state, "loop", None)
+    if loop is not None and getattr(loop, "engine", None) is not None:
+        async with state.lock:
+            frame = replayer.frame(replay_speed=state.replay_speed)
+            driver = next(
+                (d for d in frame.drivers if d.driver_number == driver_number), None
             )
+            if driver is not None:
+                rival = loop._rival_for(frame, driver)  # noqa: SLF001
+                report = loop.engine.build_report(
+                    frame=frame,
+                    driver_number=driver_number,
+                    elapsed_s=replayer.elapsed_race_time(driver_number, driver.lap or 1),
+                    stint=replayer.stint_for(driver_number, driver.lap),
+                    rival=rival,
+                    driver_pace=replayer.driver_pace(driver_number, driver.lap),
+                    rival_pace=(
+                        replayer.driver_pace(rival.driver_number, rival.lap)
+                        if rival is not None
+                        else None
+                    ),
+                )
 
     if report is not None and report.available:
         return _answer_from_report(request, report, query)
@@ -219,11 +251,14 @@ def _answer_from_race(
     else:
         first, second = "MEDIUM", "HARD"
 
-    if "two-stop" in query or "2-stop" in query:
+    is_two_stop = "two-stop" in query or "2-stop" in query
+    if is_two_stop:
         first, second = "SOFT", "MEDIUM"
+        third = "HARD"
         pit_lap = max(10, total_laps // 3)
         second_pit_lap = max(pit_lap + 8, (2 * total_laps) // 3)
     else:
+        third = "HARD"
         pit_lap = max(12, total_laps // 3)
         second_pit_lap = total_laps
 
@@ -234,6 +269,7 @@ def _answer_from_race(
         pit_lap=pit_lap,
         second_compound=second,
         second_pit_lap=second_pit_lap,
+        third_compound=third,
     )
     calibration = CalibrationData(
         base_pace=bundle.base_pace_s,
@@ -251,12 +287,20 @@ def _answer_from_race(
         seed=42,
     )
 
-    message = (
-        f"For {circuit} {year}, a {first[0]}/{second[0]} strategy with the first "
-        f"stop on lap {pit_lap} projects a race time of "
-        f"{_format_gap(result.expected_total_s)} "
-        f"(p10 {_format_gap(result.p10_s)} / p90 {_format_gap(result.p90_s)})."
-    )
+    if len(spec.stints) == 3:
+        message = (
+            f"For {circuit} {year}, a {first[0]}/{second[0]}/{third[0]} two-stop strategy "
+            f"stopping on laps {pit_lap} and {second_pit_lap} projects a race time of "
+            f"{_format_gap(result.expected_total_s)} "
+            f"(p10 {_format_gap(result.p10_s)} / p90 {_format_gap(result.p90_s)})."
+        )
+    else:
+        message = (
+            f"For {circuit} {year}, a {first[0]}/{second[0]} strategy with the first "
+            f"stop on lap {pit_lap} projects a race time of "
+            f"{_format_gap(result.expected_total_s)} "
+            f"(p10 {_format_gap(result.p10_s)} / p90 {_format_gap(result.p90_s)})."
+        )
 
     return {
         "available": True,

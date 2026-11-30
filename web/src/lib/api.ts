@@ -676,8 +676,42 @@ export interface PaddockBriefResponse {
   }[]
 }
 
+export interface WeekendQualifyingRow {
+  position: number | null
+  driver_number: number | null
+  code: string
+  name: string
+  team: string
+  q1: string | null
+  q2: string | null
+  q3: string | null
+}
+
+export interface WeekendSprintRow {
+  position: number | null
+  driver_number: number | null
+  code: string
+  name: string
+  team: string
+  points: number
+  status: string
+  time: string | null
+}
+
+export interface WeekendResultsResponse {
+  available: boolean
+  source: string
+  year: string
+  round: number
+  has_sprint: boolean
+  qualifying: WeekendQualifyingRow[]
+  sprint: WeekendSprintRow[]
+}
+
 export const api = {
   paddockBrief: () => getJson<PaddockBriefResponse>('/api/paddock-brief'),
+  weekendResults: (year: number | string, round: number) =>
+    getJson<WeekendResultsResponse>(`/api/weekend/${encodeURIComponent(String(year))}/${round}/results`),
   telemetryWeekends: (year?: number) =>
     getJson<TelemetryWeekendsResponse>(`/api/telemetry/weekends${year ? `?year=${year}` : ''}`),
   telemetrySessionSummary: (sessionKey: number) =>
