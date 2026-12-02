@@ -1,0 +1,39 @@
+{
+  "circuit": "Spa-Francorchamps",
+  "year": 2023,
+  "pit_loss_s": 13.89,
+  "fuel_burn_rate_kg_per_lap": 1.5,
+  "fuel_effect_s_per_kg": 0.05,
+  "sc_probability": 0.0,
+  "tyre_cliff_soft": 999.0,
+  "tyre_cliff_medium": 999.0,
+  "tyre_cliff_hard": 999.0,
+  "base_pace_s": 112.299,
+  "degradation": {
+    "SOFT": [
+      0.11721,
+      0.0,
+      999.0
+    ],
+    "MEDIUM": [
+      0.20621,
+      0.0,
+      999.0
+    ],
+    "HARD": [
+      0.48842,
+      0.0,
+      999.0
+    ]
+  },
+  "compound_offset": {
+    "SOFT": 0.0,
+    "MEDIUM": 0.958
+  },
+  "compound_offset_agreement": 0.0,
+  "compound_offset_samples": 1,
+  "degradation_max_age": 26,
+  "fit_residual_rms_s": 1.1661,
+  "fit_laps_used": 708,
+  "source": "fitted from OpenF1 session 9141"
+}

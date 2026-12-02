@@ -122,8 +122,8 @@ class OpenF1Client:
         min_interval: float = 0.35,
         max_per_second: int = 3,
         max_per_minute: int = 30,
-        timeout: float = 30.0,
-        max_retries: int = 4,
+        timeout: float = 20.0,
+        max_retries: int = 3,
         user_agent: str = "PitWall/2.0 (+https://github.com/abhinav4001/PITWALL)",
     ) -> None:
         self.cache_dir = Path(cache_dir)
@@ -207,21 +207,31 @@ class OpenF1Client:
                 except (OSError, json.JSONDecodeError):
                     logger.warning("openf1: unreadable cache %s", cache_file)
 
-        delay = 2.0
+        delay = 1.5
+        total_backoff = 0.0
+        max_backoff_total = 12.0
         for attempt in range(self.max_retries):
             await self._throttle.acquire()
             try:
                 response = await self._client.get(f"{BASE_URL}/{endpoint}", params=params)
             except httpx.HTTPError as exc:
                 logger.warning("openf1: %s failed (%s)", endpoint, exc)
-                await asyncio.sleep(delay)
+                sleep_for = min(delay, 4.0)
+                if total_backoff + sleep_for > max_backoff_total:
+                    break
+                await asyncio.sleep(sleep_for)
+                total_backoff += sleep_for
                 delay *= 2
                 continue
 
             if response.status_code == 429:
-                await self._throttle.penalise(delay)
-                logger.warning("openf1: 429 on %s, backing off %.1fs", endpoint, delay)
-                await asyncio.sleep(delay + random.uniform(0, 0.5))
+                sleep_for = min(delay, 4.0) + random.uniform(0, 0.5)
+                await self._throttle.penalise(sleep_for)
+                logger.warning("openf1: 429 on %s, backing off %.1fs", endpoint, sleep_for)
+                if total_backoff + sleep_for > max_backoff_total:
+                    break
+                await asyncio.sleep(sleep_for)
+                total_backoff += sleep_for
                 delay *= 2
                 continue
 
@@ -230,7 +240,11 @@ class OpenF1Client:
                 return None
 
             if response.status_code >= 500:
-                await asyncio.sleep(delay)
+                sleep_for = min(delay, 4.0)
+                if total_backoff + sleep_for > max_backoff_total:
+                    break
+                await asyncio.sleep(sleep_for)
+                total_backoff += sleep_for
                 delay *= 2
                 continue
 

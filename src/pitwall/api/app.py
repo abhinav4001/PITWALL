@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -52,6 +53,7 @@ from pitwall.engine.championship import (
     get_2026_driver_standings,
     get_championship_scenarios,
 )
+from pitwall.engine.pitwall import PitWallEngine
 from pitwall.realtime.session_replay import (
     SessionReplayer,
     project_frame,
@@ -203,12 +205,18 @@ class PitWallState:
         self.circuit: str = "Austin"
         self.year: int = 2024
         self.replay_speed: float = 1.0
+        self.playing: bool = False
+        self._last_tick_mono: float | None = None
         self.lock = asyncio.Lock()
         self.mode: str = "REPLAY"
         self.loop: Any = None
+        self.engine: PitWallEngine | None = None
+        self.focus_driver: int | None = None
         self.asyncio_loop: asyncio.AbstractEventLoop | None = None
         self._bundle: Any = None
         self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self._location_chunks_loaded: set[tuple[int, int]] = set()
+        self._location_chunks_inflight: set[tuple[int, int]] = set()
         self.race_week_sync = RaceWeekSyncService(CACHE_DIR / "tracks")
 
     async def startup(self) -> None:
@@ -286,15 +294,22 @@ class PitWallState:
         return None
 
     async def _switch_replay(self, session_key: int) -> bool:
-        """Download a session pack, fit its calibration and replay it."""
-        if self.client is None:
-            return False
+        """Download core session tables, fit calibration, and swap replay without holding lock."""
+        owns_client = self.client is None
+        client = OpenF1Client() if owns_client else self.client
+        assert client is not None
         try:
-            await download_session(self.client, session_key, SESSION_DIR)
+            await download_session(
+                client, session_key, SESSION_DIR, include_telemetry=False
+            )
         except Exception as exc:  # noqa: BLE001 - keep the current replay
             logger.warning("could not download session %s: %s", session_key, exc)
             return False
-        try:
+        finally:
+            if owns_client:
+                await client.aclose()
+
+        def _calibrate_sync() -> None:
             bundle = fit_calibration(session_key, SESSION_DIR)
             current = None
             try:
@@ -304,9 +319,106 @@ class PitWallState:
             if current is None or current.model_dump() != bundle.model_dump():
                 save_calibration(bundle)
                 logger.info("calibrated %s %s", bundle.circuit, bundle.year)
+
+        try:
+            await asyncio.to_thread(_calibrate_sync)
         except Exception as exc:  # noqa: BLE001
             logger.warning("calibration for session %s failed: %s", session_key, exc)
         return await self._load_replay(session_key)
+
+    async def ensure_location_window(
+        self, session_key: int, window_idx: int, start_ns: int, end_ns: int
+    ) -> None:
+        """Lazily fetch a 90s /location window outside state.lock and merge into replayer."""
+        key = (session_key, window_idx)
+        if key in self._location_chunks_loaded or key in self._location_chunks_inflight:
+            return
+        if self.client is None:
+            return
+        self._location_chunks_inflight.add(key)
+        try:
+            date_gt = datetime.fromtimestamp(start_ns / 1e9, tz=UTC).isoformat()
+            date_lt = datetime.fromtimestamp(end_ns / 1e9, tz=UTC).isoformat()
+            rows = await self.client.get_location(
+                session_key, date_gt=date_gt, date_lt=date_lt
+            )
+            if rows:
+                async with self.lock:
+                    if self.replayer is not None and self.replayer.session_key == session_key:
+                        self.replayer.merge_location_rows(rows)
+                        await asyncio.to_thread(
+                            self.replayer.pack.save_location_chunk, window_idx, rows
+                        )
+            self._location_chunks_loaded.add(key)
+        except Exception as exc:  # noqa: BLE001 - fallback interpolation stays active
+            logger.debug("lazy location window %s failed: %s", key, exc)
+        finally:
+            self._location_chunks_inflight.discard(key)
+
+    def schedule_location_window(self, replayer: SessionReplayer) -> None:
+        """Schedule a non-blocking fetch of the 90s GPS window around current clock."""
+        if self.client is None:
+            return
+        # Skip if full per-driver .npz files are already loaded
+        if any(len(s.t) > 5000 for s in replayer._location.values()):  # noqa: SLF001
+            return
+        window_s = 90.0
+        window_idx = max(0, int(replayer.clock.elapsed_s // window_s))
+        key = (replayer.session_key, window_idx)
+        if key in self._location_chunks_loaded or key in self._location_chunks_inflight:
+            return
+        win_start_ns = replayer.clock.start_ns + int(window_idx * window_s * 1e9)
+        win_end_ns = min(replayer.clock.end_ns, win_start_ns + int(window_s * 1e9))
+        if win_end_ns <= win_start_ns:
+            return
+        task = asyncio.create_task(
+            self.ensure_location_window(
+                replayer.session_key, window_idx, win_start_ns, win_end_ns
+            )
+        )
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    def advance_clock_if_playing(self) -> None:
+        """Advance replay clock by wall-clock delta * speed when playing (call under self.lock)."""
+        if self.replayer is None or not self.playing or self.replay_speed <= 0:
+            self._last_tick_mono = None
+            return
+        now_mono = time.monotonic()
+        if self._last_tick_mono is not None:
+            dt = max(0.0, now_mono - self._last_tick_mono)
+            self.replayer.advance(dt * self.replay_speed)
+            if self.replayer.clock.finished:
+                self.playing = False
+        self._last_tick_mono = now_mono
+
+    def _ensure_engine(self) -> PitWallEngine | None:
+        if self.engine is not None:
+            return self.engine
+        if self._bundle is None and self.replayer is not None:
+            self._bundle = self._bundle_for(self.circuit, self.year)
+            if self._bundle is None:
+                try:
+                    self._bundle = fit_calibration(self.replayer.session_key, SESSION_DIR)
+                except Exception as exc:  # noqa: BLE001
+                    logger.info("on-demand calibration failed: %s", exc)
+                    self._bundle = None
+        if self._bundle is not None:
+            self.engine = PitWallEngine(self._bundle)
+        return self.engine
+
+    @staticmethod
+    def _rival_for(frame: Any, driver: Any) -> Any:
+        ordered = sorted(
+            frame.drivers,
+            key=lambda d: (d.position if d.position is not None else 999, d.driver_number),
+        )
+        for idx, d in enumerate(ordered):
+            if d.driver_number == driver.driver_number:
+                if idx > 0:
+                    return ordered[idx - 1]
+                return ordered[1] if len(ordered) > 1 else None
+        return None
 
     def _bundle_for(self, circuit: str, year: int) -> Any:
         """The calibration for a circuit and season, if one has been fitted."""
@@ -336,19 +448,44 @@ class PitWallState:
         if not SessionPack.exists(session_key, SESSION_DIR):
             logger.warning("replay session %s is not cached", session_key)
             return False
-        pack = SessionPack.load(session_key, SESSION_DIR)
-        replayer = SessionReplayer(pack)
-        circuit = replayer.circuit
-        year = replayer.year
 
-        circuit_key = pack.meta.get("circuit_key")
-        outline = resolve_outline(
-            OUTLINE_DIR,
-            circuit,
-            year,
-            circuit_key=int(circuit_key) if circuit_key is not None else None,
+        def _build_replay_sync() -> tuple[
+            SessionReplayer,
+            str,
+            int,
+            dict[str, Any] | None,
+            TrackProjection | None,
+            Any,
+        ]:
+            pack = SessionPack.load(session_key, SESSION_DIR)
+            replayer = SessionReplayer(pack)
+            replayer.seek(replayer.first_active_elapsed_s())
+            circuit = replayer.circuit
+            year = replayer.year
+            circuit_key = pack.meta.get("circuit_key")
+            outline = resolve_outline(
+                OUTLINE_DIR,
+                circuit,
+                year,
+                circuit_key=int(circuit_key) if circuit_key is not None else None,
+            )
+            if outline is None:
+                return replayer, circuit, year, None, None, None
+            outline_dict = outline.to_dict()
+            projection = TrackProjection.from_outline(outline.points)
+            bundle = self._bundle_for(circuit, year)
+            if bundle is None:
+                try:
+                    bundle = fit_calibration(session_key, SESSION_DIR)
+                except Exception as exc:  # noqa: BLE001
+                    logger.info("on-demand calibration failed for %s: %s", session_key, exc)
+                    bundle = None
+            return replayer, circuit, year, outline_dict, projection, bundle
+
+        replayer, circuit, year, outline_dict, projection, bundle = await asyncio.to_thread(
+            _build_replay_sync
         )
-        if outline is None:
+        if outline_dict is None or projection is None:
             logger.warning("no outline for %s %s", circuit, year)
             async with self.lock:
                 self.replayer = replayer
@@ -356,11 +493,11 @@ class PitWallState:
                 self.year = year
                 self.outline = None
                 self.projection = None
+                self.engine = None
+                self.playing = False
+                self._last_tick_mono = None
             return False
 
-        outline_dict = outline.to_dict()
-        projection = TrackProjection.from_outline(outline.points)
-        bundle = self._bundle_for(circuit, year)
         async with self.lock:
             self.replayer = replayer
             self.circuit = circuit
@@ -368,6 +505,10 @@ class PitWallState:
             self.outline = outline_dict
             self.projection = projection
             self._bundle = bundle
+            self.engine = PitWallEngine(bundle) if bundle is not None else None
+            self.playing = False
+            self._last_tick_mono = None
+        self.schedule_location_window(replayer)
         return True
 
     def frame_payload(self) -> dict[str, Any]:
@@ -393,6 +534,7 @@ class ChatRequest(BaseModel):
     session_key: int | None = None
     query: str
     driver_number: int | None = None
+    at: float | None = None
 
 
 class SelectReplayRequest(BaseModel):
@@ -1054,10 +1196,34 @@ async def positions(
     async with state.lock:
         if at is not None:
             state.replayer.seek(at)
+            if state.playing:
+                state._last_tick_mono = time.monotonic()
+        else:
+            state.advance_clock_if_playing()
         frame = state.replayer.frame(replay_speed=state.replay_speed)
         payload = project_frame(frame, state.projection)
+        outline_pts = state.outline.get("points") if state.outline else None
+        if outline_pts and len(outline_pts) > 1:
+            when_ns = state.replayer.clock.position_ns
+            n_pts = len(outline_pts)
+            for idx, row in enumerate(payload["drivers"]):
+                if row.get("view_x") is not None and row.get("view_y") is not None:
+                    continue
+                prog = state.replayer.lap_progress_at(int(row["driver_number"]), when_ns)
+                if prog is None:
+                    pos_rank = row.get("position") or (idx + 1)
+                    prog = ((state.replayer.clock.elapsed_s / 90.0) - (pos_rank - 1) * 0.015) % 1.0
+                pt = outline_pts[int(prog * n_pts) % n_pts]
+                vx, vy = state.projection.project(float(pt["x"]), float(pt["y"]))
+                row["x"] = float(pt["x"])
+                row["y"] = float(pt["y"])
+                row["view_x"] = round(vx, 2)
+                row["view_y"] = round(vy, 2)
+                row["on_track"] = True
+        replayer_ref = state.replayer
+    state.schedule_location_window(replayer_ref)
     positions_available = any(
-        row.get("x") is not None and row.get("y") is not None
+        row.get("view_x") is not None and row.get("view_y") is not None
         for row in payload["drivers"]
     )
     return {
@@ -1128,6 +1294,10 @@ async def timing(at: float | None = None) -> dict[str, Any]:
     async with state.lock:
         if at is not None:
             state.replayer.seek(at)
+            if state.playing:
+                state._last_tick_mono = time.monotonic()
+        else:
+            state.advance_clock_if_playing()
         frame = state.replayer.frame(replay_speed=state.replay_speed)
         payload = project_frame(frame, state.projection)
     return {
@@ -1150,29 +1320,32 @@ async def replay_control(
     if state.replayer is None:
         return _unavailable("no_replay_session_cached")
     async with state.lock:
-        if speed is not None:
-            state.replay_speed = max(0.0, min(speed, 60.0))
-        if state.loop is not None:
-            state.loop.speed = state.replay_speed
-        if at is not None:
-            if state.loop is not None:
-                state.loop.seek(at)
-            else:
-                state.replayer.seek(at)
         if action == "pause":
-            state.replay_speed = 0.0
-            if state.loop is not None:
-                state.loop.speed = 0.0
+            state.advance_clock_if_playing()
+            state.playing = False
+            state._last_tick_mono = None
         elif action == "play":
             if state.replay_speed <= 0:
                 state.replay_speed = 1.0
-            if state.loop is not None:
-                state.loop.speed = state.replay_speed
+            state.playing = True
+            state._last_tick_mono = time.monotonic()
         elif action == "reset":
-            if state.loop is not None:
-                state.loop.seek(0.0)
-            else:
-                state.replayer.seek(0.0)
+            state.playing = False
+            state._last_tick_mono = None
+            state.replayer.seek(state.replayer.first_active_elapsed_s())
+        else:
+            state.advance_clock_if_playing()
+
+        if speed is not None:
+            state.replay_speed = max(0.0, min(speed, 60.0))
+            if state.replay_speed == 0.0:
+                state.playing = False
+                state._last_tick_mono = None
+        if at is not None:
+            state.replayer.seek(at)
+            if state.playing:
+                state._last_tick_mono = time.monotonic()
+
         frame = state.replayer.frame(replay_speed=state.replay_speed)
         payload = project_frame(frame, state.projection) if state.projection else {}
         clock = getattr(state.replayer, "clock", None)
@@ -1180,6 +1353,7 @@ async def replay_control(
         "available": True,
         "source": _source_name(),
         "action": action,
+        "playing": state.playing,
         "speed": state.replay_speed,
         "elapsed_s": round(float(getattr(clock, "elapsed_s", 0.0) or 0.0), 3),
         "duration_s": round(float(getattr(clock, "duration_s", 0.0) or 0.0), 3),
@@ -1452,9 +1626,11 @@ async def strategies(
     Engine-gated: when no calibration bundle exists for the circuit the
     endpoint says so instead of producing plausible-looking numbers.
     """
-    if state.loop is None or state.replayer is None:
+    if state.replayer is None:
         return _unavailable("no_replay_session_cached")
-    if state.loop.engine is None:
+
+    engine = state._ensure_engine()
+    if engine is None:
         return _unavailable(
             "engine_not_calibrated",
             circuit=state.circuit,
@@ -1464,10 +1640,14 @@ async def strategies(
     async with state.lock:
         if at is not None:
             state.replayer.seek(at)
+            if state.playing:
+                state._last_tick_mono = time.monotonic()
+        else:
+            state.advance_clock_if_playing()
         if driver_number is not None:
-            state.loop.focus_driver = driver_number
+            state.focus_driver = driver_number
         frame = state.replayer.frame(replay_speed=state.replay_speed)
-        driver_number = driver_number or state.loop.focus_driver
+        driver_number = driver_number or state.focus_driver
         if driver_number is None:
             leader = frame.drivers[0] if frame.drivers else None
             driver_number = leader.driver_number if leader else None
@@ -1480,10 +1660,7 @@ async def strategies(
         if driver is None:
             return _unavailable("driver_not_in_session", driver_number=driver_number)
 
-        rival = state.loop._rival_for(frame, driver)  # noqa: SLF001 - same package
-        # The live adapter does not carry the replay-only helpers (elapsed
-        # race time, stints, fitted pace), so they are looked up defensively
-        # rather than assumed - otherwise every session goes 500 in live mode.
+        rival = state._rival_for(frame, driver)
         elapsed = _optional(state.replayer, "elapsed_race_time", driver_number, driver.lap or 1)
         stint = _optional(state.replayer, "stint_for", driver_number, driver.lap)
         pace = _optional(state.replayer, "driver_pace", driver_number, driver.lap)
@@ -1501,7 +1678,7 @@ async def strategies(
             )
         except Exception:  # noqa: BLE001 - messages are a nicety
             messages = []
-        report = state.loop.engine.build_report(
+        report = engine.build_report(
             frame=frame,
             driver_number=driver_number,
             elapsed_s=elapsed or 0.0,

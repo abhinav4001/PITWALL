@@ -1,0 +1,29 @@
+{
+  "circuit": "Interlagos",
+  "year": 2024,
+  "pit_loss_s": 60.0,
+  "fuel_burn_rate_kg_per_lap": 1.5,
+  "fuel_effect_s_per_kg": 0.05,
+  "sc_probability": 0.0,
+  "tyre_cliff_soft": 999.0,
+  "tyre_cliff_medium": 999.0,
+  "tyre_cliff_hard": 999.0,
+  "base_pace_s": 84.819,
+  "degradation": {
+    "INTERMEDIATE": [
+      0.0,
+      0.0,
+      999.0
+    ]
+  },
+  "compound_offset": {
+    "WET": 40.5185,
+    "INTERMEDIATE": 0.0
+  },
+  "compound_offset_agreement": 0.0,
+  "compound_offset_samples": 1,
+  "degradation_max_age": 40,
+  "fit_residual_rms_s": 1.9471,
+  "fit_laps_used": 917,
+  "source": "fitted from OpenF1 session 9636"
+}

@@ -108,6 +108,21 @@ def _unavailable(reason: str, message: str) -> dict[str, Any]:
     }
 
 
+_GREETING_TOKENS = frozenset(
+    {"hi", "hello", "hey", "yo", "sup", "help", "status", "copy", "ping", "test"}
+)
+
+
+def _is_greeting_or_status(query: str) -> bool:
+    clean = query.strip().rstrip("?!.,").lower()
+    if not clean:
+        return True
+    if clean in _GREETING_TOKENS:
+        return True
+    words = clean.split()
+    return len(words) <= 3 and words[0] in {"hi", "hello", "hey", "radio", "status", "help"}
+
+
 async def answer_question(request: Any, state: Any) -> dict[str, Any]:
     """Answer a pit-wall question using the simulation engine."""
     query = (request.query or "").lower()
@@ -119,9 +134,22 @@ async def answer_question(request: Any, state: Any) -> dict[str, Any]:
             "No session is loaded, so the strategy engine has nothing to work from.",
         )
 
+    async with state.lock:
+        req_at = getattr(request, "at", None)
+        if req_at is not None:
+            replayer.seek(req_at)
+        elif hasattr(state, "advance_clock_if_playing"):
+            state.advance_clock_if_playing()
+        frame = replayer.frame(replay_speed=state.replay_speed)
+
     driver_number = request.driver_number
     if driver_number is None:
-        driver_number = replayer.drivers[0]["driver_number"] if replayer.drivers else None
+        if frame.drivers:
+            driver_number = frame.drivers[0].driver_number
+        elif isinstance(replayer.drivers, dict) and replayer.drivers:
+            driver_number = next(iter(replayer.drivers))
+        elif isinstance(replayer.drivers, list) and replayer.drivers:
+            driver_number = replayer.drivers[0]["driver_number"]
     if driver_number is None:
         return _unavailable(
             "no_driver_context",
@@ -130,10 +158,55 @@ async def answer_question(request: Any, state: Any) -> dict[str, Any]:
 
     circuit = state.circuit
     year = state.year
+    driver = next((d for d in frame.drivers if d.driver_number == driver_number), None)
 
-    try:
-        bundle = load_calibration(circuit, year)
-    except FileNotFoundError:
+    if _is_greeting_or_status(query):
+        code = driver.code if driver else f"#{driver_number}"
+        lap = driver.lap if driver and driver.lap is not None else frame.lap
+        total = frame.total_laps or getattr(replayer, "total_laps", None)
+        if lap is not None and total:
+            lap_str = f"Lap {lap}/{total}"
+        elif lap is not None:
+            lap_str = f"Lap {lap}"
+        else:
+            lap_str = "Session ready"
+        tyre_str = f" on {driver.compound}" if driver and driver.compound else ""
+        pos_str = f"P{driver.position}" if driver and driver.position is not None else ""
+        gap_str = (
+            "LEADER"
+            if driver and driver.position == 1
+            else (
+                f"+{driver.gap_to_leader:.3f}s"
+                if driver and driver.gap_to_leader is not None
+                else ""
+            )
+        )
+        status_parts = [p for p in (pos_str, gap_str) if p]
+        paren = f" ({', '.join(status_parts)})" if status_parts else ""
+        return {
+            "available": True,
+            "source": "simulation",
+            "session_key": frame.session_key,
+            "driver_number": int(driver_number),
+            "query": request.query,
+            "message": (
+                f"Copy, Pit Wall online for {code} (#{driver_number}) at {circuit} {year} — "
+                f"{lap_str}{tyre_str}{paren}. Ask about optimal pit windows, 1-stop vs 2-stop, "
+                "undercut timing, or tyre degradation."
+            ),
+            "key_numbers": {},
+        }
+
+    bundle = getattr(state, "_bundle", None)
+    if bundle is None:
+        try:
+            bundle = load_calibration(circuit, year)
+        except FileNotFoundError:
+            ensure_fn = getattr(state, "_ensure_engine", None)
+            if callable(ensure_fn):
+                ensure_fn()
+                bundle = getattr(state, "_bundle", None)
+    if bundle is None:
         return _unavailable(
             "engine_not_calibrated",
             f"No calibration bundle for {circuit} {year}; the strategy engine "
@@ -143,33 +216,38 @@ async def answer_question(request: Any, state: Any) -> dict[str, Any]:
     # The live pit-wall report carries the current tyre state, the pace
     # against the car ahead and the ranked strategies.
     report: PitWallReport | None = None
-    loop = getattr(state, "loop", None)
-    if loop is not None and getattr(loop, "engine", None) is not None:
-        async with state.lock:
-            frame = replayer.frame(replay_speed=state.replay_speed)
-            driver = next(
-                (d for d in frame.drivers if d.driver_number == driver_number), None
-            )
-            if driver is not None:
-                rival = loop._rival_for(frame, driver)  # noqa: SLF001
-                report = loop.engine.build_report(
-                    frame=frame,
-                    driver_number=driver_number,
-                    elapsed_s=replayer.elapsed_race_time(driver_number, driver.lap or 1),
-                    stint=replayer.stint_for(driver_number, driver.lap),
-                    rival=rival,
-                    driver_pace=replayer.driver_pace(driver_number, driver.lap),
-                    rival_pace=(
-                        replayer.driver_pace(rival.driver_number, rival.lap)
-                        if rival is not None
-                        else None
-                    ),
-                )
+    engine = getattr(state, "engine", None)
+    if engine is None and getattr(state, "loop", None) is not None:
+        engine = getattr(state.loop, "engine", None)
 
-    if report is not None and report.available:
+    if engine is not None and driver is not None:
+        rival = (
+            state._rival_for(frame, driver)
+            if hasattr(state, "_rival_for")
+            else None
+        )
+        elapsed_fn = getattr(replayer, "elapsed_race_time", None)
+        stint_fn = getattr(replayer, "stint_for", None)
+        pace_fn = getattr(replayer, "driver_pace", None)
+        report = engine.build_report(
+            frame=frame,
+            driver_number=driver_number,
+            elapsed_s=elapsed_fn(driver_number, driver.lap or 1) if callable(elapsed_fn) else 0.0,
+            stint=stint_fn(driver_number, driver.lap) if callable(stint_fn) else None,
+            rival=rival,
+            driver_pace=pace_fn(driver_number, driver.lap) if callable(pace_fn) else None,
+            rival_pace=(
+                pace_fn(rival.driver_number, rival.lap)
+                if rival is not None and callable(pace_fn)
+                else None
+            ),
+        )
+
+    is_stop_compare = any(tok in query for tok in ("1-stop", "2-stop", "two-stop"))
+    if report is not None and report.available and not is_stop_compare:
         return _answer_from_report(request, report, query)
 
-    # Fall back to a whole-race projection when there is no live report.
+    # Fall back to a whole-race projection (or explicit 1-stop vs 2-stop comparison).
     return _answer_from_race(request, bundle, driver_number, circuit, year, replayer)
 
 

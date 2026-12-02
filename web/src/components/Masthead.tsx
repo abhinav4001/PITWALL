@@ -9,6 +9,7 @@ export type AppView =
   | 'championship'
   | 'telemetry'
   | 'comms'
+  | 'pitwall'
   | 'login'
   | 'signup'
   | 'profile'
@@ -235,7 +236,8 @@ export function Masthead({
               <ChamferButton
                 size="sm"
                 variant="solid"
-                onClick={() => handleSelect('telemetry')}
+                onClick={() => handleSelect('pitwall')}
+                className={view === 'pitwall' ? 'ring-2 ring-[#02d2e3] ring-offset-1 ring-offset-[#090a0b]' : ''}
               >
                 PITWALL
               </ChamferButton>
@@ -329,7 +331,7 @@ export function Masthead({
                 SIGN IN →
               </button>
             )}
-            <ChamferButton size="sm" onClick={() => handleSelect('telemetry')}>
+            <ChamferButton size="sm" onClick={() => handleSelect('pitwall')}>
               PITWALL
             </ChamferButton>
           </div>

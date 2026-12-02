@@ -178,7 +178,7 @@ class ReplayClock:
         # numpy bool that the JSON encoder cannot serialise.
         self.start_ns = int(self.start_ns)
         self.end_ns = int(self.end_ns)
-        self.position_ns = int(self.position_ns)
+        self.position_ns = max(self.start_ns, int(self.position_ns))
 
     @property
     def duration_s(self) -> float:
@@ -369,6 +369,9 @@ class SessionReplayer:
                         for k in ("speed", "throttle", "brake", "n_gear", "rpm", "drs")
                     },
                 )
+        chunk_rows = pack.load_cached_location_chunks()
+        if chunk_rows:
+            self.merge_location_rows(chunk_rows)
 
         self._intervals = self._time_series(pack.json_table("intervals"))
         # When each driver's timing feed last said anything.  A driver whose
@@ -749,6 +752,29 @@ class SessionReplayer:
     def advance(self, seconds: float) -> None:
         self.clock.advance(seconds)
 
+    def first_active_elapsed_s(self) -> float:
+        """Earliest elapsed_s where Lap 1 or GPS location data begins."""
+        candidates: list[int] = []
+        for rows in self._laps.values():
+            for row in rows:
+                if int(row.get("lap_number") or 0) >= 1 and row.get("date_start"):
+                    try:
+                        dt = datetime.fromisoformat(str(row["date_start"]).replace("Z", "+00:00"))
+                        if dt.tzinfo is None:
+                            dt = dt.replace(tzinfo=UTC)
+                        candidates.append(int(dt.timestamp() * 1e9))
+                        break
+                    except ValueError:
+                        continue
+        if not candidates:
+            for series in self._location.values():
+                if series.times_ns:
+                    candidates.append(series.times_ns[0])
+        if not candidates:
+            return 0.0
+        target_ns = min(candidates)
+        return max(0.0, min((target_ns - self.clock.start_ns) / 1e9, self.clock.duration_s))
+
     @property
     def finished(self) -> bool:
         return self.clock.finished
@@ -872,6 +898,78 @@ class SessionReplayer:
             if stamp <= when_ns:
                 out.append(message)
         return out[-limit:]
+
+    def merge_location_rows(self, rows: list[dict[str, Any]]) -> int:
+        """Merge raw OpenF1 /location rows into per-driver series."""
+        grouped: dict[int, list[tuple[int, float, float, float]]] = {}
+        for row in rows:
+            raw_num = row.get("driver_number")
+            stamp = row.get("date")
+            if raw_num is None or not stamp:
+                continue
+            try:
+                number = int(raw_num)
+                dt = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+                t_ns = int(dt.timestamp() * 1e9)
+                x = float(row.get("x") or 0.0)
+                y = float(row.get("y") or 0.0)
+                z = float(row.get("z") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            grouped.setdefault(number, []).append((t_ns, x, y, z))
+
+        added = 0
+        for number, pts in grouped.items():
+            pts.sort(key=lambda item: item[0])
+            new_t = np.array([p[0] for p in pts], dtype=np.int64)
+            new_x = np.array([p[1] for p in pts], dtype=np.float64)
+            new_y = np.array([p[2] for p in pts], dtype=np.float64)
+            new_z = np.array([p[3] for p in pts], dtype=np.float64)
+
+            existing = self._location.get(number)
+            if existing is not None and len(existing.t):
+                merged_t = np.concatenate([existing.t, new_t])
+                merged_x = np.concatenate([existing.columns["x"], new_x])
+                merged_y = np.concatenate([existing.columns["y"], new_y])
+                merged_z = np.concatenate([existing.columns["z"], new_z])
+                order = np.argsort(merged_t, kind="mergesort")
+                merged_t = merged_t[order]
+                _, unique_idx = np.unique(merged_t, return_index=True)
+                self._location[number] = _Series(
+                    merged_t[unique_idx],
+                    {
+                        "x": merged_x[order][unique_idx],
+                        "y": merged_y[order][unique_idx],
+                        "z": merged_z[order][unique_idx],
+                    },
+                )
+            else:
+                _, unique_idx = np.unique(new_t, return_index=True)
+                self._location[number] = _Series(
+                    new_t[unique_idx],
+                    {
+                        "x": new_x[unique_idx],
+                        "y": new_y[unique_idx],
+                        "z": new_z[unique_idx],
+                    },
+                )
+            added += len(pts)
+        return added
+
+    def lap_progress_at(self, driver_number: int, when_ns: int) -> float | None:
+        """Estimate [0, 1) circuit progress from lap timing when GPS is not yet loaded."""
+        lap_row = self._lap_at(driver_number, when_ns)
+        if lap_row is None or not lap_row.get("date_start"):
+            return None
+        try:
+            dt = datetime.fromisoformat(str(lap_row["date_start"]).replace("Z", "+00:00"))
+            start_ns = int(dt.timestamp() * 1e9)
+        except ValueError:
+            return None
+        duration_s = lap_row.get("lap_duration")
+        dur = float(duration_s) if duration_s is not None and float(duration_s) > 10.0 else 90.0
+        elapsed = max(0.0, (when_ns - start_ns) / 1e9)
+        return (elapsed / dur) % 1.0
 
     def positions_at(self, when_ns: int) -> dict[int, tuple[float, float]]:
         """Every driver's position at a given instant.

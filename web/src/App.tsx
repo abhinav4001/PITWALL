@@ -4,6 +4,7 @@ import { ChampionshipHub } from './components/ChampionshipHub'
 import { CommsHub } from './components/CommsHub'
 import { Masthead, type AppView } from './components/Masthead'
 import { NextRaceHome } from './components/NextRaceHome'
+import { PitWallWorkspace } from './components/PitWallWorkspace'
 import { ProfilePage } from './components/ProfilePage'
 import { TelemetryHub } from './components/TelemetryHub'
 import { AuthProvider } from './lib/auth'
@@ -14,6 +15,7 @@ const PATH_TO_VIEW: Record<string, AppView> = {
   '/championship': 'championship',
   '/telemetry': 'telemetry',
   '/comms': 'comms',
+  '/pitwall': 'pitwall',
   '/login': 'login',
   '/signup': 'signup',
   '/profile': 'profile',
@@ -24,6 +26,7 @@ const VIEW_TO_PATH: Record<AppView, string> = {
   championship: '/championship',
   telemetry: '/telemetry',
   comms: '/comms',
+  pitwall: '/pitwall',
   login: '/login',
   signup: '/signup',
   profile: '/profile',
@@ -82,6 +85,8 @@ function PitWallShell() {
       {view === 'telemetry' && <TelemetryHub />}
 
       {view === 'comms' && <CommsHub />}
+
+      {view === 'pitwall' && <PitWallWorkspace />}
 
       {view === 'profile' && <ProfilePage onNavigate={navigate} />}
     </div>

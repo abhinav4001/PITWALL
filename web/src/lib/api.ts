@@ -335,40 +335,106 @@ export interface ReplaySessionsResponse {
   sessions: ReplaySession[]
 }
 
-async function getJson<T>(path: string): Promise<T | Unavailable> {
+export interface RequestOptions {
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+function buildFetchSignal(options?: RequestOptions): {
+  signal: AbortSignal | undefined
+  cleanup: () => void
+  didTimeout: () => boolean
+} {
+  const { signal: externalSignal, timeoutMs } = options ?? {}
+  if (!timeoutMs && !externalSignal) {
+    return { signal: undefined, cleanup: () => {}, didTimeout: () => false }
+  }
+  const controller = new AbortController()
+  let timedOut = false
+  let timerId: ReturnType<typeof setTimeout> | null = null
+
+  const onExternalAbort = () => controller.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort()
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
+  if (timeoutMs && timeoutMs > 0) {
+    timerId = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      if (timerId !== null) clearTimeout(timerId)
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+    },
+    didTimeout: () => timedOut,
+  }
+}
+
+async function getJson<T>(path: string, options?: RequestOptions): Promise<T | Unavailable> {
+  const { signal, cleanup, didTimeout } = buildFetchSignal(options)
   try {
-    const response = await fetch(`${API_BASE}${path}`)
+    const response = await fetch(`${API_BASE}${path}`, signal ? { signal } : undefined)
     if (!response.ok) {
       return { available: false, reason: `http_${response.status}`, source: 'unavailable' }
     }
     const data = (await response.json()) as T
     return data
   } catch (error) {
+    if (didTimeout()) {
+      return { available: false, reason: 'request_timeout', source: 'unavailable' }
+    }
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      return { available: false, reason: 'request_aborted', source: 'unavailable' }
+    }
     return {
       available: false,
       reason: error instanceof Error ? error.message : 'network_error',
       source: 'unavailable',
     }
+  } finally {
+    cleanup()
   }
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T | Unavailable> {
+async function postJson<T>(
+  path: string,
+  body: unknown,
+  options?: RequestOptions,
+): Promise<T | Unavailable> {
+  const { signal, cleanup, didTimeout } = buildFetchSignal(options)
   try {
     const response = await fetch(`${API_BASE}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      ...(signal ? { signal } : {}),
     })
     if (!response.ok) {
       return { available: false, reason: `http_${response.status}`, source: 'unavailable' }
     }
     return (await response.json()) as T
   } catch (error) {
+    if (didTimeout()) {
+      return { available: false, reason: 'request_timeout', source: 'unavailable' }
+    }
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      return { available: false, reason: 'request_aborted', source: 'unavailable' }
+    }
     return {
       available: false,
       reason: error instanceof Error ? error.message : 'network_error',
       source: 'unavailable',
     }
+  } finally {
+    cleanup()
   }
 }
 
@@ -737,10 +803,15 @@ export const api = {
     getJson<CircuitOutline>(
       `/api/circuits/${encodeURIComponent(circuit)}/outline${year ? `?year=${year}` : ''}`,
     ),
-  currentOutline: () => getJson<CircuitOutline>('/api/outline/current'),
-  frame: (at?: number) =>
-    getJson<RaceFrame>(`/api/positions${at !== undefined ? `?at=${at}` : ''}`),
-  timing: (at?: number) => getJson<RaceFrame>(`/api/timing${at !== undefined ? `?at=${at}` : ''}`),
+  currentOutline: (options?: RequestOptions) =>
+    getJson<CircuitOutline>('/api/outline/current', options),
+  frame: (at?: number, options?: RequestOptions) =>
+    getJson<RaceFrame>(`/api/positions${at !== undefined ? `?at=${at}` : ''}`, options),
+  timing: (at?: number, options?: RequestOptions) =>
+    getJson<Omit<RaceFrame, 'drivers'> & { timing: DriverPosition[]; drivers?: DriverPosition[] }>(
+      `/api/timing${at !== undefined ? `?at=${at}` : ''}`,
+      options,
+    ),
   strategies: (driverNumber?: number, at?: number) => {
     const params = new URLSearchParams()
     if (driverNumber !== undefined) params.set('driver_number', String(driverNumber))
@@ -758,24 +829,28 @@ export const api = {
     ),
   driverStandings: () => getJson<DriverStanding[]>('/api/championship/drivers'),
   constructorStandings: () => getJson<ConstructorStanding[]>('/api/championship/constructors'),
-  replayControl: (action: string, speed?: number, at?: number) => {
+  replayControl: (action: string, speed?: number, at?: number, options?: RequestOptions) => {
     const params = new URLSearchParams({ action })
     if (speed !== undefined) params.set('speed', String(speed))
     if (at !== undefined) params.set('at', String(at))
-    return getJson<Record<string, unknown>>(`/api/replay/control?${params.toString()}`)
+    return getJson<Record<string, unknown>>(`/api/replay/control?${params.toString()}`, options)
   },
   replaySessions: (year?: number) =>
     getJson<ReplaySessionsResponse>(
       `/api/replay/sessions${year ? `?year=${year}` : ''}`,
     ),
-  selectReplay: (sessionKey: number) =>
-    postJson<{ available: boolean; switched: boolean; session_key: number; message: string }>('/api/replay/select', {
-      session_key: sessionKey,
-    }),
-  chat: (query: string, driverNumber?: number) =>
+  selectReplay: (sessionKey: number, options?: RequestOptions) =>
+    postJson<{ available: boolean; switched: boolean; session_key: number; message: string }>(
+      '/api/replay/select',
+      { session_key: sessionKey },
+      { timeoutMs: 30_000, ...options },
+    ),
+  chat: (query: string, driverNumber?: number, sessionKey?: number | null, at?: number) =>
     postJson<ChatResponse>('/api/chat', {
       query,
       driver_number: driverNumber ?? null,
+      session_key: sessionKey ?? null,
+      at: at ?? null,
     }),
 }
 

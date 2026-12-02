@@ -85,6 +85,29 @@ class SessionPack:
     def location(self, driver_number: int) -> dict[str, np.ndarray] | None:
         return self._npz("location", driver_number)
 
+    def location_chunk_dir(self) -> Path:
+        return self.directory / "location_chunks"
+
+    def load_cached_location_chunks(self) -> list[dict[str, Any]]:
+        chunk_dir = self.location_chunk_dir()
+        if not chunk_dir.exists():
+            return []
+        rows: list[dict[str, Any]] = []
+        for path in sorted(chunk_dir.glob("chunk_*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, list):
+                    rows.extend(data)
+            except (OSError, json.JSONDecodeError):
+                continue
+        return rows
+
+    def save_location_chunk(self, window_idx: int, rows: list[dict[str, Any]]) -> None:
+        chunk_dir = self.location_chunk_dir()
+        chunk_dir.mkdir(parents=True, exist_ok=True)
+        path = chunk_dir / f"chunk_{window_idx}.json"
+        path.write_text(json.dumps(rows, separators=(",", ":")), encoding="utf-8")
+
     def car_data(self, driver_number: int) -> dict[str, np.ndarray] | None:
         return self._npz("car_data", driver_number)
 
@@ -126,6 +149,7 @@ async def download_session(
     base: str | Path = DEFAULT_DIR,
     *,
     drivers: list[int] | None = None,
+    include_telemetry: bool = True,
 ) -> SessionPack:
     """Download a whole session and write it to the local cache."""
     directory = SessionPack.directory_for(session_key, base)
@@ -143,41 +167,51 @@ async def download_session(
     if not drivers:
         raise RuntimeError(f"no drivers reported for session {session_key}")
 
-    for number in drivers:
-        location = await client.get_location(session_key, driver_number=number)
-        if location:
-            np.savez_compressed(
-                directory / f"location_{number}.npz",
-                t=_timestamps(location),
-                x=np.array([float(r.get("x") or 0) for r in location], dtype=np.float64),
-                y=np.array([float(r.get("y") or 0) for r in location], dtype=np.float64),
-                z=np.array([float(r.get("z") or 0) for r in location], dtype=np.float64),
-            )
-        else:
-            logger.warning("session %s: no location for driver %s", session_key, number)
+    if include_telemetry:
+        for number in drivers:
+            location = await client.get_location(session_key, driver_number=number)
+            if location:
+                np.savez_compressed(
+                    directory / f"location_{number}.npz",
+                    t=_timestamps(location),
+                    x=np.array([float(r.get("x") or 0) for r in location], dtype=np.float64),
+                    y=np.array([float(r.get("y") or 0) for r in location], dtype=np.float64),
+                    z=np.array([float(r.get("z") or 0) for r in location], dtype=np.float64),
+                )
+            else:
+                logger.warning("session %s: no location for driver %s", session_key, number)
 
-        car_data = await client.get_car_data(session_key, driver_number=number)
-        if car_data:
-            np.savez_compressed(
-                directory / f"car_data_{number}.npz",
-                t=_timestamps(car_data),
-                speed=np.array([float(r.get("speed") or 0) for r in car_data], dtype=np.float32),
-                throttle=np.array(
-                    [float(r.get("throttle") or 0) for r in car_data], dtype=np.float32
-                ),
-                brake=np.array([float(r.get("brake") or 0) for r in car_data], dtype=np.float32),
-                n_gear=np.array([int(r.get("n_gear") or 0) for r in car_data], dtype=np.int16),
-                rpm=np.array([float(r.get("rpm") or 0) for r in car_data], dtype=np.float32),
-                drs=np.array([int(r.get("drs") or 0) for r in car_data], dtype=np.int16),
-            )
+            car_data = await client.get_car_data(session_key, driver_number=number)
+            if car_data:
+                np.savez_compressed(
+                    directory / f"car_data_{number}.npz",
+                    t=_timestamps(car_data),
+                    speed=np.array(
+                        [float(r.get("speed") or 0) for r in car_data], dtype=np.float32
+                    ),
+                    throttle=np.array(
+                        [float(r.get("throttle") or 0) for r in car_data], dtype=np.float32
+                    ),
+                    brake=np.array(
+                        [float(r.get("brake") or 0) for r in car_data], dtype=np.float32
+                    ),
+                    n_gear=np.array([int(r.get("n_gear") or 0) for r in car_data], dtype=np.int16),
+                    rpm=np.array([float(r.get("rpm") or 0) for r in car_data], dtype=np.float32),
+                    drs=np.array([int(r.get("drs") or 0) for r in car_data], dtype=np.int16),
+                )
 
     for name in _JSON_ENDPOINTS:
-        if name == "position":
-            rows = await client.get_position(session_key)
-        elif name == "race_control":
-            rows = await client.get_race_control(session_key)
-        else:
-            rows = await client._rows(name, {"session_key": session_key})  # noqa: SLF001
+        rows: list[dict[str, Any]] = []
+        try:
+            if name == "position":
+                rows = await client.get_position(session_key)
+            elif name == "race_control":
+                rows = await client.get_race_control(session_key)
+            else:
+                rows = await client._rows(name, {"session_key": session_key})  # noqa: SLF001
+        except Exception as exc:  # noqa: BLE001 - tolerate partial 2023 feeds
+            logger.warning("session %s: %s feed unavailable (%s)", session_key, name, exc)
+            rows = []
         (directory / f"{name}.json").write_text(
             json.dumps(rows, separators=(",", ":")), encoding="utf-8"
         )

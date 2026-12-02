@@ -1,0 +1,40 @@
+{
+  "circuit": "Singapore",
+  "year": 2023,
+  "pit_loss_s": 60.0,
+  "fuel_burn_rate_kg_per_lap": 1.5,
+  "fuel_effect_s_per_kg": 0.05,
+  "sc_probability": 0.0,
+  "tyre_cliff_soft": 999.0,
+  "tyre_cliff_medium": 31.0,
+  "tyre_cliff_hard": 999.0,
+  "base_pace_s": 99.762,
+  "degradation": {
+    "MEDIUM": [
+      0.01267,
+      0.018078,
+      31.0
+    ],
+    "SOFT": [
+      0.06606,
+      0.0,
+      999.0
+    ],
+    "HARD": [
+      0.05297,
+      0.0,
+      999.0
+    ]
+  },
+  "compound_offset": {
+    "HARD": 0.0,
+    "SOFT": 0.306,
+    "MEDIUM": 0.402
+  },
+  "compound_offset_agreement": 0.765,
+  "compound_offset_samples": 17,
+  "degradation_max_age": 41,
+  "fit_residual_rms_s": 1.1191,
+  "fit_laps_used": 952,
+  "source": "fitted from OpenF1 session 9165"
+}
