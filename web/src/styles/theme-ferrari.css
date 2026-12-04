@@ -1,0 +1,91 @@
+/* ---------------------------------------------------------------------------
+   Ferrari 5-Color Aesthetic Theme Layer
+   ---------------------------------------------------------------------------
+   100% reversible via `data-theme="ferrari"` on <html> (web/index.html).
+   Changing `data-theme` to "default" (or removing it) restores the original
+   White-and-Cyan palette with zero functional or layout changes.
+
+   Exact 5-Color Palette:
+   - Ballroom Belle: #DAD2C8 (light ground, navbar, card base; #E4DDD4 raised, #BFB5A8 borders)
+   - Barbera:        #8B011A (hero display headings, countdowns, primary light-surface ink, PITWALL CTA)
+   - Red Inferno:    #BD1B1F (active nav underline, +metrics, active tabs/highlights, hover accents)
+   - Blue Sail:      #2A4C9E (primary action CTAs like OPEN TELEMETRY ->, secondary contrast)
+   - Decor Yellow:   #F6BB02 (status dots, round pill badges, glowing hot-lap/car marker, highlights)
+   --------------------------------------------------------------------------- */
+
+:root[data-theme="ferrari"] {
+  /* Light ground & ink (Ballroom Belle + Barbera) */
+  --background: #DAD2C8;
+  --surface-card: #E4DDD4;
+  --surface-muted: #CFC6B9;
+  --border-muted: #BFB5A8;
+  --foreground: #8B011A;
+  --foreground-muted: #634B49;
+  --foreground-soft: #5D4543;
+  --foreground-mid: #573F3E;
+  --foreground-subtle: #4E3736;
+
+  /* Dark Pit-Wall / Telemetry / Comms surfaces (deep warm oxblood-charcoal) */
+  --surface-black: #160B0D;
+  --surface-dark: #201013;
+  --surface-dark-raised: #2A161A;
+  --surface-dark-hover: #351C21;
+  --border-on-dark: #45262C;
+  --foreground-on-dark: #DAD2C8;
+  --foreground-on-dark-muted: #BFB5A8;
+  --foreground-on-dark-faint: rgb(218 210 200 / 0.45);
+
+  /* Primary & semantic accents */
+  --accent: #BD1B1F;
+  --accent-hover: #8B011A;
+  --accent-hover-text: #DAD2C8;
+  --accent-text-on-light: #BD1B1F;
+  --accent-muted: rgb(189 27 31 / 0.25);
+
+  /* Role-specific Ferrari palette tokens */
+  --accent-cta: #2A4C9E;
+  --accent-cta-text: #DAD2C8;
+  --accent-secondary: #2A4C9E;
+  --accent-pitwall-bg: #8B011A;
+  --accent-pitwall-text: #DAD2C8;
+  --accent-badge: #F6BB02;
+  --accent-badge-text: #160B0D;
+  --accent-metric: #BD1B1F;
+
+  /* Topographic contour & ShinyText tokens */
+  --contour-light: rgba(191, 181, 168, 0.72);
+  --contour-dark: rgba(191, 181, 168, 0.16);
+  --shiny-base: #8B011A;
+  --shiny-base-dark: #DAD2C8;
+  --shiny-shine: #A66300;
+  --shiny-highlight: #C41E22;
+  --shiny-highlight-peak: #A66300;
+  --shiny-highlight-dark: #F6BB02;
+  --shiny-highlight-dark-peak: #FFE066;
+
+  /* Compatibility aliases for inner dark pages */
+  --pw-bg: #160B0D;
+  --pw-surface: #201013;
+  --pw-surface-2: #2A161A;
+  --pw-surface-hover: #351C21;
+  --pw-border: #45262C;
+  --pw-border-strong: rgba(218, 210, 200, 0.25);
+  --pw-text: #DAD2C8;
+  --pw-text-strong: #DAD2C8;
+  --pw-text-muted: #BFB5A8;
+  --pw-text-dim: rgb(218 210 200 / 0.50);
+  --pw-accent: #BD1B1F;
+  --pw-gold: #F6BB02;
+}
+
+/* Narrow metallic glint on light-surface Ferrari ShinyText headings to prevent washout */
+:root[data-theme="ferrari"] .text-\[var\(--foreground\)\] > .shiny-text {
+  background-image: linear-gradient(
+    120deg,
+    var(--shiny-base) 44%,
+    var(--shiny-highlight) 48.5%,
+    var(--shiny-highlight-peak) 50%,
+    var(--shiny-highlight) 51.5%,
+    var(--shiny-base) 56%
+  ) !important;
+}

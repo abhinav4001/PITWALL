@@ -28,8 +28,18 @@ export function ContourBackdrop({
     let rafId = 0
     let startTime = performance.now()
 
-    const strokeColor =
-      tone === 'dark' ? 'rgba(255, 255, 255, 0.1)' : 'rgba(9, 10, 11, 0.08)'
+    const resolveStrokeColor = () => {
+      const styles = getComputedStyle(document.documentElement)
+      const val = styles
+        .getPropertyValue(tone === 'dark' ? '--contour-dark' : '--contour-light')
+        .trim()
+      return (
+        val ||
+        (tone === 'dark' ? 'rgba(255, 255, 255, 0.1)' : 'rgba(9, 10, 11, 0.08)')
+      )
+    }
+
+    let strokeColor = resolveStrokeColor()
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect()
@@ -176,6 +186,15 @@ export function ContourBackdrop({
     )
     io.observe(canvas)
 
+    const observer = new MutationObserver(() => {
+      strokeColor = resolveStrokeColor()
+      draw(performance.now())
+    })
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    })
+
     if (!reducedMotion) {
       rafId = requestAnimationFrame(tick)
     }
@@ -184,6 +203,7 @@ export function ContourBackdrop({
       cancelAnimationFrame(rafId)
       ro.disconnect()
       io.disconnect()
+      observer.disconnect()
     }
   }, [tone])
 

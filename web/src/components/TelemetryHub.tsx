@@ -114,10 +114,10 @@ function TelemetryChannelChart({
   }
 
   return (
-    <div className="border border-[#2a2d36] bg-[#0e0f14] p-3.5 space-y-1.5">
+    <div className="border border-[var(--border-on-dark)] bg-[var(--surface-dark)] p-3.5 space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="font-medium uppercase tracking-[0.1em] text-white">
-          {title} <span className="text-[#b6c1c8]">({unit})</span>
+        <span className="font-medium uppercase tracking-[0.1em] text-[var(--foreground-on-dark)]">
+          {title} <span className="text-[var(--foreground-on-dark-muted)]">({unit})</span>
         </span>
         <div className="flex items-center gap-3 tabular-nums">
           <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: color1 }}>
@@ -383,17 +383,17 @@ export function TelemetryHub() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6 animate-fadeIn bg-[#090a0b] text-white">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6 animate-fadeIn bg-[var(--surface-black)] text-[var(--foreground-on-dark)]">
       {/* Header & Weekend/Session Selectors */}
-      <BracketPanel variant="dark" className="p-5 sm:p-6 border border-[#2a2d36] space-y-4">
+      <BracketPanel variant="dark" className="p-5 sm:p-6 border border-[var(--border-on-dark)] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.14em] text-[#02d2e3] mb-1">
-              <span className="w-2 h-2 bg-[#02d2e3]" aria-hidden="true" />
+            <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.14em] text-[var(--accent)] mb-1">
+              <span className="w-2 h-2 bg-[var(--accent-badge)]" aria-hidden="true" />
               <span>PITWALL TELEMETRY HUB</span>
             </div>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-tight text-white">
-              GP SESSION REPLAY &amp; CAR TELEMETRY<span className="text-[#02d2e3]">.</span>
+            <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
+              GP SESSION REPLAY &amp; CAR TELEMETRY<span className="text-[var(--accent)]">.</span>
             </h1>
           </div>
 
@@ -402,7 +402,7 @@ export function TelemetryHub() {
               aria-label="Season year"
               value={year}
               onChange={(e) => setYear(Number(e.target.value))}
-              className="h-9 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs font-medium uppercase tracking-[0.08em] text-white focus:border-[#02d2e3] focus:outline-none"
+              className="h-9 px-3 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs font-medium uppercase tracking-[0.08em] text-[var(--foreground-on-dark)] focus:border-[var(--accent)] focus:outline-none"
             >
               {years.map((y) => (
                 <option key={y} value={y}>
@@ -425,7 +425,7 @@ export function TelemetryHub() {
                   setSelectedSessionKey(pref.session_key)
                 }
               }}
-              className="h-9 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs font-medium uppercase tracking-[0.06em] text-white max-w-[280px] focus:border-[#02d2e3] focus:outline-none"
+              className="h-9 px-3 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs font-medium uppercase tracking-[0.06em] text-[var(--foreground-on-dark)] max-w-[280px] focus:border-[var(--accent)] focus:outline-none"
             >
               {weekends.map((w) => (
                 <option key={w.meeting_key} value={w.meeting_key}>
@@ -438,7 +438,7 @@ export function TelemetryHub() {
 
         {/* Session Pills (FP1, FP2, FP3, SQ, Sprint, Qualifying, Race) */}
         {activeWeekend && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-[#2a2d36]">
+          <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-[var(--border-on-dark)]">
             {activeWeekend.sessions.map((sess) => {
               const active = sess.session_key === selectedSessionKey
               return (
@@ -448,8 +448,8 @@ export function TelemetryHub() {
                   onClick={() => setSelectedSessionKey(sess.session_key)}
                   className={`px-3 py-1.5 text-xs font-medium uppercase tracking-[0.1em] transition-colors cursor-pointer border ${
                     active
-                      ? 'bg-[#02d2e3] text-[#090a0b] border-[#02d2e3]'
-                      : 'bg-[#1b1d24] text-[#b6c1c8] border-[#2a2d36] hover:text-white hover:border-[#02d2e3]/60'
+                      ? 'bg-[var(--accent)] text-[var(--accent-hover-text)] border-[var(--accent)]'
+                      : 'bg-[var(--surface-dark-raised)] text-[var(--foreground-on-dark-muted)] border-[var(--border-on-dark)] hover:text-[var(--foreground-on-dark)] hover:border-[var(--accent)]/60'
                   }`}
                 >
                   {sess.session_name}
@@ -458,7 +458,7 @@ export function TelemetryHub() {
             })}
 
             {summary?.weather && (
-              <div className="ml-auto flex flex-wrap items-center gap-4 text-xs uppercase tracking-[0.1em] text-[#b6c1c8] tabular-nums">
+              <div className="ml-auto flex flex-wrap items-center gap-4 text-xs uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)] tabular-nums">
                 <span>AIR {summary.weather.air_temperature ?? '—'}°C</span>
                 <span>TRACK {summary.weather.track_temperature ?? '—'}°C</span>
                 <span>HUM {summary.weather.humidity ?? '—'}%</span>
@@ -469,7 +469,7 @@ export function TelemetryHub() {
           </div>
         )}
 
-        <div className="pt-3 border-t border-[#2a2d36] flex flex-wrap items-center gap-2">
+        <div className="pt-3 border-t border-[var(--border-on-dark)] flex flex-wrap items-center gap-2">
           <ChamferButton
             size="sm"
             variant={subTab === 'telemetry' ? 'solid' : 'hollow'}
@@ -508,9 +508,9 @@ export function TelemetryHub() {
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Telemetry Comparison Panel */}
           <div className="xl:col-span-7 space-y-4">
-            <BracketPanel variant="dark" className="p-4 sm:p-5 border border-[#2a2d36] space-y-4">
+            <BracketPanel variant="dark" className="p-4 sm:p-5 border border-[var(--border-on-dark)] space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+                <h2 className="font-display text-xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
                   TELEMETRY COMPARISON
                 </h2>
                 <div className="flex items-center gap-2.5">
@@ -527,15 +527,15 @@ export function TelemetryHub() {
                       }}
                       className={`px-2 py-0.5 border text-[10px] font-semibold uppercase tracking-[0.1em] cursor-pointer transition-colors ${
                         driver1Num === favDriverRow.driver_number
-                          ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b]'
-                          : 'border-[#02d2e3]/60 bg-[#02d2e3]/10 text-[#02d2e3] hover:bg-[#02d2e3]/20'
+                          ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-hover-text)]'
+                          : 'border-[var(--accent)]/60 bg-[var(--accent)]/10 text-[var(--accent)] hover:bg-[var(--accent)]/20'
                       }`}
                     >
                       FAV · {favDriverRow.code}
                     </button>
                   )}
                   {hoverT !== null && (
-                    <span className="text-xs font-medium uppercase tracking-[0.1em] text-[#02d2e3] tabular-nums">
+                    <span className="text-xs font-medium uppercase tracking-[0.1em] text-[var(--accent)] tabular-nums">
                       T = {hoverT.toFixed(2)}S
                     </span>
                   )}
@@ -544,13 +544,13 @@ export function TelemetryHub() {
 
               {/* Driver & Lap Selectors */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="border border-[#2a2d36] bg-[#1b1d24] p-3 space-y-2">
+                <div className="border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] p-3 space-y-2">
                   <div className="flex items-center justify-between text-xs uppercase tracking-[0.08em]">
-                    <span className="font-medium text-white flex items-center gap-1.5">
+                    <span className="font-medium text-[var(--foreground-on-dark)] flex items-center gap-1.5">
                       <span className="w-2 h-2" style={{ backgroundColor: color1 }} />
                       DRIVER 1
                     </span>
-                    <span className="text-[#02d2e3] tabular-nums">
+                    <span className="text-[var(--accent)] tabular-nums">
                       {formatLapTime(lap1?.lap_duration)}
                     </span>
                   </div>
@@ -564,7 +564,7 @@ export function TelemetryHub() {
                         const d = summary.drivers.find((x) => x.driver_number === num)
                         setLap1Num(d?.best_lap_obj?.lap_number ?? d?.laps[0]?.lap_number ?? null)
                       }}
-                      className="flex-1 h-8 px-2 border border-[#2a2d36] bg-[#0e0f14] text-xs text-white focus:border-[#02d2e3] focus:outline-none"
+                      className="flex-1 h-8 px-2 border border-[var(--border-on-dark)] bg-[var(--surface-dark)] text-xs text-[var(--foreground-on-dark)] focus:border-[var(--accent)] focus:outline-none"
                     >
                       {summary.drivers.map((d) => (
                         <option key={d.driver_number} value={d.driver_number}>
@@ -576,7 +576,7 @@ export function TelemetryHub() {
                       aria-label="Driver 1 Lap"
                       value={lap1?.lap_number ?? ''}
                       onChange={(e) => setLap1Num(Number(e.target.value))}
-                      className="w-24 h-8 px-2 border border-[#2a2d36] bg-[#0e0f14] text-xs text-white focus:border-[#02d2e3] focus:outline-none tabular-nums"
+                      className="w-24 h-8 px-2 border border-[var(--border-on-dark)] bg-[var(--surface-dark)] text-xs text-[var(--foreground-on-dark)] focus:border-[var(--accent)] focus:outline-none tabular-nums"
                     >
                       {(driver1?.laps ?? []).map((l) => (
                         <option key={l.lap_number} value={l.lap_number}>
@@ -596,20 +596,20 @@ export function TelemetryHub() {
                       <span className={sectorClass(lap1.s3_status)}>
                         S3 {lap1.s3 != null ? lap1.s3.toFixed(2) : '—'}
                       </span>
-                      <span className="text-right text-[#02d2e3]">
+                      <span className="text-right text-[var(--accent)]">
                         {lap1.st_speed != null ? `${lap1.st_speed} km/h` : '—'}
                       </span>
                     </div>
                   )}
                 </div>
 
-                <div className="border border-[#2a2d36] bg-[#1b1d24] p-3 space-y-2">
+                <div className="border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] p-3 space-y-2">
                   <div className="flex items-center justify-between text-xs uppercase tracking-[0.08em]">
-                    <span className="font-medium text-white flex items-center gap-1.5">
+                    <span className="font-medium text-[var(--foreground-on-dark)] flex items-center gap-1.5">
                       <span className="w-2 h-2" style={{ backgroundColor: color2 }} />
                       DRIVER 2 (COMPARE)
                     </span>
-                    <span className="text-[#b6c1c8] tabular-nums">
+                    <span className="text-[var(--foreground-on-dark-muted)] tabular-nums">
                       {driver2 ? formatLapTime(lap2?.lap_duration) : 'NONE'}
                     </span>
                   </div>
@@ -629,7 +629,7 @@ export function TelemetryHub() {
                         const d = summary.drivers.find((x) => x.driver_number === num)
                         setLap2Num(d?.best_lap_obj?.lap_number ?? d?.laps[0]?.lap_number ?? null)
                       }}
-                      className="flex-1 h-8 px-2 border border-[#2a2d36] bg-[#0e0f14] text-xs text-white focus:border-[#02d2e3] focus:outline-none"
+                      className="flex-1 h-8 px-2 border border-[var(--border-on-dark)] bg-[var(--surface-dark)] text-xs text-[var(--foreground-on-dark)] focus:border-[var(--accent)] focus:outline-none"
                     >
                       <option value="">No comparison</option>
                       {summary.drivers.map((d) => (
@@ -643,7 +643,7 @@ export function TelemetryHub() {
                         aria-label="Driver 2 Lap"
                         value={lap2?.lap_number ?? ''}
                         onChange={(e) => setLap2Num(Number(e.target.value))}
-                        className="w-24 h-8 px-2 border border-[#2a2d36] bg-[#0e0f14] text-xs text-white focus:border-[#02d2e3] focus:outline-none tabular-nums"
+                        className="w-24 h-8 px-2 border border-[var(--border-on-dark)] bg-[var(--surface-dark)] text-xs text-[var(--foreground-on-dark)] focus:border-[var(--accent)] focus:outline-none tabular-nums"
                       >
                         {driver2.laps.map((l) => (
                           <option key={l.lap_number} value={l.lap_number}>
@@ -664,7 +664,7 @@ export function TelemetryHub() {
                       <span className={sectorClass(lap2.s3_status)}>
                         S3 {lap2.s3 != null ? lap2.s3.toFixed(2) : '—'}
                       </span>
-                      <span className="text-right text-[#b6c1c8]">
+                      <span className="text-right text-[var(--foreground-on-dark-muted)]">
                         {lap2.st_speed != null ? `${lap2.st_speed} km/h` : '—'}
                       </span>
                     </div>
@@ -793,19 +793,19 @@ export function TelemetryHub() {
           </div>
 
           {/* Classification & Sector Times */}
-          <BracketPanel variant="dark" className="xl:col-span-5 border border-[#2a2d36] overflow-hidden">
-            <div className="px-4 py-3.5 border-b border-[#2a2d36] flex items-center justify-between">
-              <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+          <BracketPanel variant="dark" className="xl:col-span-5 border border-[var(--border-on-dark)] overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-[var(--border-on-dark)] flex items-center justify-between">
+              <h2 className="font-display text-xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
                 CLASSIFICATION &amp; SECTORS
               </h2>
-              <span className="text-xs uppercase tracking-[0.1em] text-[#02d2e3] tabular-nums">
+              <span className="text-xs uppercase tracking-[0.1em] text-[var(--accent)] tabular-nums">
                 {summary.drivers.length} DRIVERS
               </span>
             </div>
 
             <div data-lenis-prevent className="overflow-auto overscroll-contain max-h-[680px]">
               <table className="w-full text-left border-collapse">
-                <thead className="sticky top-0 bg-[#0e0f14] border-b border-[#2a2d36] text-[10px] font-medium uppercase tracking-[0.14em] text-[#b6c1c8]">
+                <thead className="sticky top-0 bg-[var(--surface-dark)] border-b border-[var(--border-on-dark)] text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--foreground-on-dark-muted)]">
                   <tr>
                     <th className="py-2.5 pl-3 pr-1.5">POS</th>
                     <th className="py-2.5 px-2">DRIVER</th>
@@ -818,7 +818,7 @@ export function TelemetryHub() {
                     <th className="py-2.5 pl-1.5 pr-3 text-right">S3</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#2a2d36] text-xs">
+                <tbody className="divide-y divide-[var(--border-on-dark)] text-xs">
                   {summary.drivers.map((d) => {
                     const isD1 = d.driver_number === driver1Num
                     const isD2 = d.driver_number === driver2Num
@@ -846,11 +846,11 @@ export function TelemetryHub() {
                           setDriver1Num(d.driver_number)
                           setLap1Num(best?.lap_number ?? d.laps[0]?.lap_number ?? null)
                         }}
-                        className={`cursor-pointer transition-colors hover:bg-[#1b1d24]/70 ${
-                          isD1 || isD2 ? 'bg-[#1b1d24]' : ''
+                        className={`cursor-pointer transition-colors hover:bg-[var(--surface-dark-raised)]/70 ${
+                          isD1 || isD2 ? 'bg-[var(--surface-dark-raised)]' : ''
                         }`}
                       >
-                        <td className="py-2.5 pl-3 pr-1.5 font-display text-sm font-bold text-white tabular-nums">
+                        <td className="py-2.5 pl-3 pr-1.5 font-display text-sm font-bold text-[var(--foreground-on-dark)] tabular-nums">
                           {String(d.position).padStart(2, '0')}
                         </td>
                         <td className="py-2.5 px-2">
@@ -859,31 +859,31 @@ export function TelemetryHub() {
                               className="w-1 h-4 shrink-0"
                               style={{ backgroundColor: teamColour(d.team_colour) }}
                             />
-                            <span className="font-medium text-white">
+                            <span className="font-medium text-[var(--foreground-on-dark)]">
                               {d.code}
                             </span>
                             {isD1 && (
-                              <span className="px-1.5 py-0.5 bg-[#02d2e3] text-[#090a0b] text-[10px] font-bold">
+                              <span className="px-1.5 py-0.5 bg-[var(--accent)] text-[var(--accent-hover-text)] text-[10px] font-bold">
                                 D1
                               </span>
                             )}
                             {isD2 && (
-                              <span className="px-1.5 py-0.5 border border-[#02d2e3] text-[#02d2e3] text-[10px] font-bold">
+                              <span className="px-1.5 py-0.5 border border-[var(--accent-secondary)] text-[var(--accent-secondary)] text-[10px] font-bold">
                                 D2
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="py-2.5 px-1.5 text-right text-[#b6c1c8] tabular-nums hidden md:table-cell">
+                        <td className="py-2.5 px-1.5 text-right text-[var(--foreground-on-dark-muted)] tabular-nums hidden md:table-cell">
                           {d.laps_completed ?? '—'}
                         </td>
-                        <td className="py-2.5 px-1.5 text-right text-[#b6c1c8] tabular-nums hidden sm:table-cell">
+                        <td className="py-2.5 px-1.5 text-right text-[var(--foreground-on-dark-muted)] tabular-nums hidden sm:table-cell">
                           {gapText}
                         </td>
-                        <td className="py-2.5 px-1.5 text-right text-[#b6c1c8] tabular-nums hidden lg:table-cell">
+                        <td className="py-2.5 px-1.5 text-right text-[var(--foreground-on-dark-muted)] tabular-nums hidden lg:table-cell">
                           {intText}
                         </td>
-                        <td className="py-2.5 px-2 text-right font-medium text-white tabular-nums">
+                        <td className="py-2.5 px-2 text-right font-medium text-[var(--foreground-on-dark)] tabular-nums">
                           {formatLapTime(d.best_lap_s)}
                         </td>
                         <td className={`py-2.5 px-1.5 text-right tabular-nums ${sectorClass(best?.s1_status ?? null)}`}>

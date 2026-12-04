@@ -7,7 +7,10 @@ export function BrandLogo({
   className?: string
   tone?: 'light' | 'dark'
 }) {
-  const ink = tone === 'light' ? '#090a0b' : '#ffffff'
+  const ink =
+    tone === 'light'
+      ? 'var(--foreground, #090a0b)'
+      : 'var(--foreground-on-dark, #ffffff)'
   const accent = 'var(--accent, #02d2e3)'
 
   return (

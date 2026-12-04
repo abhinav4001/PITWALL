@@ -56,11 +56,11 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
   if (loading && !user) {
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16">
-        <BracketPanel variant="dark" className="border border-[#2a2d36] p-8 text-center">
-          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#02d2e3] mb-2">
+        <BracketPanel variant="dark" className="border border-[var(--border-on-dark)] p-8 text-center">
+          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[var(--accent)] mb-2">
             PADDOCK PROFILE // LOADING
           </div>
-          <p className="text-sm text-[#b6c1c8]">Loading your profile preferences...</p>
+          <p className="text-sm text-[var(--foreground-on-dark-muted)]">Loading your profile preferences...</p>
         </BracketPanel>
       </div>
     )
@@ -69,14 +69,14 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
   if (!loading && !user) {
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16">
-        <BracketPanel variant="dark" className="border border-[#2a2d36] p-8 text-center">
+        <BracketPanel variant="dark" className="border border-[var(--border-on-dark)] p-8 text-center">
           <h1 className="font-display text-3xl font-bold uppercase tracking-tight mb-3">
             SIGN IN TO MANAGE YOUR PROFILE
           </h1>
-          <p className="text-sm text-[#b6c1c8] mb-6">
+          <p className="text-sm text-[var(--foreground-on-dark-muted)] mb-6">
             Save your favorite driver and constructor across sessions.
           </p>
-          <ChamferButton onClick={() => onNavigate('login')}>SIGN IN</ChamferButton>
+          <ChamferButton tone="cta" onClick={() => onNavigate('login')}>SIGN IN</ChamferButton>
         </BracketPanel>
       </div>
     )
@@ -117,10 +117,10 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#02d2e3] mb-2">
+          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[var(--accent)] mb-2">
             PADDOCK PROFILE // PREFERENCES
           </div>
-          <h1 className="font-display text-4xl font-bold uppercase tracking-tight text-white">
+          <h1 className="font-display text-4xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
             DRIVER &amp; TEAM FAVORITES
           </h1>
         </div>
@@ -130,25 +130,25 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
             await signOut()
             onNavigate('home')
           }}
-          className="px-3.5 py-2 border border-[#2a2d36] text-xs uppercase tracking-[0.12em] text-[#b6c1c8] hover:border-[#02d2e3] hover:text-white cursor-pointer"
+          className="px-3.5 py-2 border border-[var(--border-on-dark)] text-xs uppercase tracking-[0.12em] text-[var(--foreground-on-dark-muted)] hover:border-[var(--accent)] hover:text-[var(--foreground-on-dark)] cursor-pointer"
         >
           SIGN OUT
         </button>
       </div>
 
-      <BracketPanel variant="dark" className="border border-[#2a2d36] p-6 sm:p-8">
+      <BracketPanel variant="dark" className="border border-[var(--border-on-dark)] p-6 sm:p-8">
         <form onSubmit={handleSave} className="space-y-5">
           <div>
-            <div className="text-[11px] uppercase tracking-[0.14em] text-[#b6c1c8] mb-1">
+            <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--foreground-on-dark-muted)] mb-1">
               ACCOUNT EMAIL
             </div>
-            <div className="text-sm font-medium text-white">{user?.email ?? '—'}</div>
+            <div className="text-sm font-medium text-[var(--foreground-on-dark)]">{user?.email ?? '—'}</div>
           </div>
 
           <div>
             <label
               htmlFor="profile-display-name"
-              className="block text-[11px] uppercase tracking-[0.14em] text-[#b6c1c8] mb-1.5"
+              className="block text-[11px] uppercase tracking-[0.14em] text-[var(--foreground-on-dark-muted)] mb-1.5"
             >
               DISPLAY NAME
             </label>
@@ -157,7 +157,7 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full h-11 px-3.5 bg-[#090a0b] border border-[#2a2d36] text-sm text-white focus:outline-none focus:border-[#02d2e3]"
+              className="w-full h-11 px-3.5 bg-[var(--surface-black)] border border-[var(--border-on-dark)] text-sm text-[var(--foreground-on-dark)] focus:outline-none focus:border-[var(--accent)]"
             />
           </div>
 
@@ -165,7 +165,7 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
             <div>
               <label
                 htmlFor="profile-fav-driver"
-                className="block text-[11px] uppercase tracking-[0.14em] text-[#b6c1c8] mb-1.5"
+                className="block text-[11px] uppercase tracking-[0.14em] text-[var(--foreground-on-dark-muted)] mb-1.5"
               >
                 FAVORITE DRIVER
               </label>
@@ -173,7 +173,7 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
                 id="profile-fav-driver"
                 value={favoriteDriver}
                 onChange={(e) => handleDriverChange(e.target.value)}
-                className="w-full h-11 px-3.5 bg-[#090a0b] border border-[#2a2d36] text-sm text-white focus:outline-none focus:border-[#02d2e3]"
+                className="w-full h-11 px-3.5 bg-[var(--surface-black)] border border-[var(--border-on-dark)] text-sm text-[var(--foreground-on-dark)] focus:outline-none focus:border-[var(--accent)]"
               >
                 <option value="">Select driver...</option>
                 {hasCustomSavedDriver && (
@@ -196,7 +196,7 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
             <div>
               <label
                 htmlFor="profile-fav-team"
-                className="block text-[11px] uppercase tracking-[0.14em] text-[#b6c1c8] mb-1.5"
+                className="block text-[11px] uppercase tracking-[0.14em] text-[var(--foreground-on-dark-muted)] mb-1.5"
               >
                 FAVORITE TEAM
               </label>
@@ -204,7 +204,7 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
                 id="profile-fav-team"
                 value={favoriteTeam}
                 onChange={(e) => setFavoriteTeam(e.target.value)}
-                className="w-full h-11 px-3.5 bg-[#090a0b] border border-[#2a2d36] text-sm text-white focus:outline-none focus:border-[#02d2e3]"
+                className="w-full h-11 px-3.5 bg-[var(--surface-black)] border border-[var(--border-on-dark)] text-sm text-[var(--foreground-on-dark)] focus:outline-none focus:border-[var(--accent)]"
               >
                 <option value="">Select constructor...</option>
                 {hasCustomSavedTeam && (
@@ -226,13 +226,13 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
           )}
 
           {statusMsg && (
-            <div className="border-l-2 border-[#02d2e3] bg-[#0a1d22] px-3 py-2 text-xs text-[#02d2e3]">
+            <div className="border-l-2 border-[var(--accent)] bg-[var(--surface-dark-raised)] px-3 py-2 text-xs text-[var(--accent)]">
               {statusMsg}
             </div>
           )}
 
           <div className="pt-2">
-            <ChamferButton type="submit" disabled={saving}>
+            <ChamferButton type="submit" tone="cta" disabled={saving}>
               {saving ? 'SAVING...' : 'SAVE PREFERENCES'}
             </ChamferButton>
           </div>

@@ -80,7 +80,7 @@ function RaceCountdown({
   if (status === 'off_season') {
     return (
       <div className="text-center">
-        <span className="font-display text-3xl font-bold uppercase tracking-tight text-[#090a0b]">
+        <span className="font-display text-3xl font-bold uppercase tracking-tight text-[var(--foreground)]">
           OFF-SEASON
         </span>
       </div>
@@ -89,8 +89,8 @@ function RaceCountdown({
 
   if (countdown.expired) {
     return (
-      <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#090a0b] text-[#02d2e3] text-xs font-medium uppercase tracking-[0.14em]">
-        <span className="w-2 h-2 rounded-full bg-[#02d2e3] animate-pulse" />
+      <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-[var(--surface-black)] text-[var(--accent-badge)] text-xs font-medium uppercase tracking-[0.14em]">
+        <span className="w-2 h-2 rounded-full bg-[var(--accent-badge)] animate-pulse" />
         <span>SESSION UNDERWAY</span>
       </div>
     )
@@ -105,10 +105,10 @@ function RaceCountdown({
         { label: 'SEC', val: countdown.seconds },
       ].map((u) => (
         <div key={u.label} className="px-2">
-          <div className="font-display text-4xl sm:text-5xl font-bold leading-[0.82] tracking-[-0.06em] text-[#090a0b] tabular-nums">
+          <div className="font-display text-4xl sm:text-5xl font-bold leading-[0.82] tracking-[-0.06em] text-[var(--foreground)] tabular-nums">
             {String(u.val).padStart(2, '0')}
           </div>
-          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.45)] mt-2">
+          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--foreground-soft)] mt-2">
             {u.label}
           </div>
         </div>
@@ -217,18 +217,18 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
       {loading && (
         <div
           aria-hidden="true"
-          className="fixed inset-0 z-50 bg-[#f7fafb]/85 backdrop-blur-xs flex items-center justify-center pointer-events-none transition-opacity duration-300"
+          className="fixed inset-0 z-50 bg-[var(--background)]/85 backdrop-blur-xs flex items-center justify-center pointer-events-none transition-opacity duration-300"
         >
-          <span className="font-display text-2xl font-bold uppercase tracking-[0.12em] text-[#090a0b]">
+          <span className="font-display text-2xl font-bold uppercase tracking-[0.12em] text-[var(--foreground)]">
             LOADING TELEMETRY…
           </span>
         </div>
       )}
 
       {/* =================================================================== */}
-      {/* SECTION 1: NEXT-RACE HERO (Light #f7fafb + ContourBackdrop)         */}
+      {/* SECTION 1: NEXT-RACE HERO (Light ground + ContourBackdrop)          */}
       {/* =================================================================== */}
-      <StickySection zIndex={10} className="bg-[#f7fafb] text-[#090a0b]">
+      <StickySection zIndex={10} className="bg-[var(--background)] text-[var(--foreground)]">
         <div className="relative min-h-[calc(100lvh-4rem)] flex flex-col justify-between overflow-hidden">
           <ContourBackdrop tone="light" />
 
@@ -237,17 +237,18 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
               {/* Left Rail: Season eyebrow, Oswald 700 display headline, meta rows */}
               <div className="lg:col-span-4 space-y-5">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-2 h-2 bg-[#02d2e3]" aria-hidden="true" />
-                  <span className="font-sans text-xs font-medium uppercase tracking-[0.16em] text-[#090a0b]">
+                  <span className="w-2 h-2 bg-[var(--accent-badge)]" aria-hidden="true" />
+                  <span className="font-sans text-xs font-medium uppercase tracking-[0.16em] text-[var(--foreground)]">
                     SEASON_{nextRace?.season ?? '2026'}
                   </span>
                 </div>
 
-                <h1 className="font-display text-5xl sm:text-6xl xl:text-7xl font-bold uppercase leading-[1.02] tracking-[-0.02em] text-[#0b131b]">
+                <h1 className="font-display text-5xl sm:text-6xl xl:text-7xl font-bold uppercase leading-[1.02] tracking-[-0.02em] text-[var(--foreground)]">
                   <ShinyText
                     text={nextRace?.race_name ?? 'FORMULA 1 GRAND PRIX'}
-                    color="#0b131b"
-                    shineColor="#38bdf8"
+                    color="var(--shiny-base)"
+                    shineColor="var(--shiny-highlight)"
+                    peakColor="var(--shiny-highlight-peak)"
                     shineWidth={25}
                     softness={0.88}
                     speed={3.2}
@@ -260,28 +261,28 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                   />
                 </h1>
 
-                <dl className="space-y-2 border-t border-[#dfe5e9] pt-4 text-xs uppercase tracking-[0.1em]">
+                <dl className="space-y-2 border-t border-[var(--border-muted)] pt-4 text-xs uppercase tracking-[0.1em]">
                   <div className="flex items-center justify-between gap-4">
-                    <dt className="text-[rgb(9_10_11/0.45)]">CIRCUIT</dt>
-                    <dd className="font-medium text-[#090a0b] text-right">
+                    <dt className="text-[var(--foreground-soft)]">CIRCUIT</dt>
+                    <dd className="font-medium text-[var(--foreground)] text-right">
                       {nextRace?.circuit_name ?? nextRace?.specs.short_name ?? '—'}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-4">
-                    <dt className="text-[rgb(9_10_11/0.45)]">COUNTRY</dt>
-                    <dd className="font-medium text-[#090a0b] text-right">
+                    <dt className="text-[var(--foreground-soft)]">COUNTRY</dt>
+                    <dd className="font-medium text-[var(--foreground)] text-right">
                       {nextRace?.country ?? '—'}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-4">
-                    <dt className="text-[rgb(9_10_11/0.45)]">ROUND</dt>
-                    <dd className="font-medium text-[#090a0b] tabular-nums">
+                    <dt className="text-[var(--foreground-soft)]">ROUND</dt>
+                    <dd className="font-medium text-[var(--foreground)] tabular-nums">
                       R{String(nextRace?.round ?? 0).padStart(2, '0')}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between gap-4">
-                    <dt className="text-[rgb(9_10_11/0.45)]">LOCAL START</dt>
-                    <dd className="font-medium text-[#090a0b] tabular-nums">
+                    <dt className="text-[var(--foreground-soft)]">LOCAL START</dt>
+                    <dd className="font-medium text-[var(--foreground)] tabular-nums">
                       {nextSessLocal.date} · {nextSessLocal.time}
                     </dd>
                   </div>
@@ -306,44 +307,44 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
 
               {/* Right Rail: Two BracketPanel Cards */}
               <div className="lg:col-span-4 space-y-4">
-                <BracketPanel variant="transparent" className="p-5 bg-[#ebeef1]/70">
+                <BracketPanel variant="transparent" className="p-5 bg-[var(--surface-muted)]/70">
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-[rgb(9_10_11/0.55)]">
+                    <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-[var(--foreground-mid)]">
                       <span>NEXT SESSION</span>
-                      <span className="font-medium text-[#090a0b] tabular-nums">
+                      <span className="font-medium text-[var(--foreground)] tabular-nums">
                         {nextRace?.next_session?.code ?? 'RACE'}
                       </span>
                     </div>
-                    <p className="font-display text-2xl font-bold uppercase tracking-tight text-[#090a0b]">
+                    <p className="font-display text-2xl font-bold uppercase tracking-tight text-[var(--foreground)]">
                       {nextRace?.next_session?.name ?? 'GRAND PRIX'}
                     </p>
-                    <p className="text-xs uppercase tracking-[0.1em] text-[rgb(9_10_11/0.65)] tabular-nums">
+                    <p className="text-xs uppercase tracking-[0.1em] text-[var(--foreground-subtle)] tabular-nums">
                       {nextSessLocal.date} · {nextSessLocal.time}
                     </p>
-                    <div className="grid grid-cols-3 gap-2 border-t border-[#dfe5e9] pt-3 text-xs">
+                    <div className="grid grid-cols-3 gap-2 border-t border-[var(--border-muted)] pt-3 text-xs">
                       <div>
-                        <span className="block text-[10px] uppercase tracking-[0.1em] text-[rgb(9_10_11/0.45)]">
+                        <span className="block text-[10px] uppercase tracking-[0.1em] text-[var(--foreground-soft)]">
                           LAPS
                         </span>
-                        <span className="font-display text-xl font-bold text-[#090a0b] tabular-nums">
+                        <span className="font-display text-xl font-bold text-[var(--foreground)] tabular-nums">
                           {nextRace?.specs?.laps ?? '—'}
                         </span>
                       </div>
                       <div>
-                        <span className="block text-[10px] uppercase tracking-[0.1em] text-[rgb(9_10_11/0.45)]">
+                        <span className="block text-[10px] uppercase tracking-[0.1em] text-[var(--foreground-soft)]">
                           LENGTH
                         </span>
-                        <span className="font-display text-xl font-bold text-[#090a0b] tabular-nums">
+                        <span className="font-display text-xl font-bold text-[var(--foreground)] tabular-nums">
                           {nextRace?.specs?.lap_length_km != null
                             ? nextRace.specs.lap_length_km.toFixed(2)
                             : '—'}
                         </span>
                       </div>
                       <div>
-                        <span className="block text-[10px] uppercase tracking-[0.1em] text-[rgb(9_10_11/0.45)]">
+                        <span className="block text-[10px] uppercase tracking-[0.1em] text-[var(--foreground-soft)]">
                           TURNS
                         </span>
-                        <span className="font-display text-xl font-bold text-[#090a0b] tabular-nums">
+                        <span className="font-display text-xl font-bold text-[var(--foreground)] tabular-nums">
                           {nextRace?.specs?.corners ?? '—'}
                         </span>
                       </div>
@@ -352,34 +353,34 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                     {(nextRace?.specs?.race_distance_km != null ||
                       nextRace?.specs?.lap_record ||
                       nextRace?.specs?.qualifying_record) && (
-                      <dl className="space-y-1.5 border-t border-[#dfe5e9] pt-3 text-[11px]">
+                      <dl className="space-y-1.5 border-t border-[var(--border-muted)] pt-3 text-[11px]">
                         {nextRace?.specs?.race_distance_km != null &&
                           Number.isFinite(nextRace.specs.race_distance_km) && (
                             <div className="flex items-center justify-between gap-2">
-                              <dt className="uppercase tracking-[0.1em] text-[rgb(9_10_11/0.5)]">
+                              <dt className="uppercase tracking-[0.1em] text-[var(--foreground-mid)]">
                                 RACE DIST
                               </dt>
-                              <dd className="font-medium text-[#090a0b] tabular-nums">
+                              <dd className="font-medium text-[var(--foreground)] tabular-nums">
                                 {nextRace.specs.race_distance_km.toFixed(2)} KM
                               </dd>
                             </div>
                           )}
                         {nextRace?.specs?.lap_record && (
                           <div className="flex items-center justify-between gap-2">
-                            <dt className="uppercase tracking-[0.1em] text-[rgb(9_10_11/0.5)] shrink-0">
+                            <dt className="uppercase tracking-[0.1em] text-[var(--foreground-mid)] shrink-0">
                               LAP REC
                             </dt>
-                            <dd className="font-medium text-[#090a0b] text-right truncate tabular-nums">
+                            <dd className="font-medium text-[var(--foreground)] text-right truncate tabular-nums">
                               {nextRace.specs.lap_record}
                             </dd>
                           </div>
                         )}
                         {nextRace?.specs?.qualifying_record && (
                           <div className="flex items-center justify-between gap-2">
-                            <dt className="uppercase tracking-[0.1em] text-[rgb(9_10_11/0.5)] shrink-0">
+                            <dt className="uppercase tracking-[0.1em] text-[var(--foreground-mid)] shrink-0">
                               POLE REC
                             </dt>
-                            <dd className="font-medium text-[#090a0b] text-right truncate tabular-nums">
+                            <dd className="font-medium text-[var(--foreground)] text-right truncate tabular-nums">
                               {nextRace.specs.qualifying_record}
                             </dd>
                           </div>
@@ -388,8 +389,8 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                     )}
 
                     {nextRace?.sessions && nextRace.sessions.length > 0 && (
-                      <div className="border-t border-[#dfe5e9] pt-3 space-y-1.5">
-                        <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.5)]">
+                      <div className="border-t border-[var(--border-muted)] pt-3 space-y-1.5">
+                        <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--foreground-mid)]">
                           WEEKEND TIMETABLE (LOCAL)
                         </div>
                         <ul className="space-y-1">
@@ -403,14 +404,14 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                                 key={`${sess.code}-${sess.date_start}`}
                                 className={`flex items-center justify-between gap-2 px-2 py-1 text-[11px] border ${
                                   isNext
-                                    ? 'border-[#02d2e3] bg-[#02d2e3]/10 text-[#090a0b] font-semibold'
-                                    : 'border-transparent text-[rgb(9_10_11/0.72)]'
+                                    ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--foreground)] font-semibold'
+                                    : 'border-transparent text-[var(--foreground-subtle)]'
                                 }`}
                               >
                                 <span className="flex items-center gap-1.5 min-w-0 truncate">
                                   <span
                                     className={`w-1.5 h-1.5 shrink-0 ${
-                                      isNext ? 'bg-[#02d2e3]' : 'bg-[rgb(9_10_11/0.25)]'
+                                      isNext ? 'bg-[var(--accent)]' : 'bg-[var(--foreground-muted)]'
                                     }`}
                                     aria-hidden="true"
                                   />
@@ -432,34 +433,34 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
 
                 <BracketPanel variant="dark" className="p-5">
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-[#b6c1c8]">
+                    <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-[var(--foreground-on-dark-muted)]">
                       <span>CHAMPIONSHIP SNAPSHOT</span>
-                      <span className="text-[#02d2e3]">R{hub?.rounds_completed ?? '—'}</span>
+                      <span className="text-[var(--accent-badge)]">R{hub?.rounds_completed ?? '—'}</span>
                     </div>
                     <div className="grid grid-cols-2 gap-4 pt-1">
                       <div>
-                        <span className="block text-[10px] uppercase tracking-[0.1em] text-[#b6c1c8]">
+                        <span className="block text-[10px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)]">
                           P1 DRIVER
                         </span>
-                        <span className="font-display text-2xl font-bold uppercase text-white block mt-0.5 truncate">
+                        <span className="font-display text-2xl font-bold uppercase text-[var(--foreground-on-dark)] block mt-0.5 truncate">
                           {p1Driver?.code ?? '—'}
                         </span>
-                        <span className="text-[11px] text-[#02d2e3] tabular-nums">
+                        <span className="text-[11px] text-[var(--accent-badge)] tabular-nums">
                           {p1Driver ? `${p1Driver.points} PTS` : '—'}
                         </span>
                       </div>
                       <div>
-                        <span className="block text-[10px] uppercase tracking-[0.1em] text-[#b6c1c8]">
+                        <span className="block text-[10px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)]">
                           POINTS GAP
                         </span>
-                        <span className="font-display text-[38px] font-bold leading-[0.8] tracking-[-0.04em] text-[#02d2e3] tabular-nums block mt-1">
+                        <span className="font-display text-[38px] font-bold leading-[0.8] tracking-[-0.04em] text-[var(--accent-metric)] tabular-nums block mt-1">
                           +{pointsGap}
                         </span>
                       </div>
                     </div>
-                    <div className="border-t border-[#2a2d36] pt-2.5 flex items-center justify-between text-[11px] uppercase tracking-[0.1em]">
-                      <span className="text-[#b6c1c8]">CONSTRUCTOR P1</span>
-                      <span className="font-medium text-white">
+                    <div className="border-t border-[var(--border-on-dark)] pt-2.5 flex items-center justify-between text-[11px] uppercase tracking-[0.1em]">
+                      <span className="text-[var(--foreground-on-dark-muted)]">CONSTRUCTOR P1</span>
+                      <span className="font-medium text-[var(--foreground-on-dark)]">
                         {p1Constructor?.team_name ?? '—'}
                       </span>
                     </div>
@@ -469,27 +470,27 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
             </div>
 
             {/* Bottom Actions Row */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#dfe5e9] pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-muted)] pt-5">
               <div className="flex flex-wrap items-center gap-4">
-                <ChamferButton size="lg" onClick={() => onNavigate('telemetry')}>
+                <ChamferButton size="lg" tone="cta" onClick={() => onNavigate('telemetry')}>
                   OPEN TELEMETRY
                 </ChamferButton>
                 <button
                   type="button"
                   onClick={() => onNavigate('championship')}
-                  className="text-xs font-medium uppercase tracking-[0.14em] text-[#090a0b] hover:text-[#02d2e3] transition-colors cursor-pointer px-2 py-1"
+                  className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--foreground)] hover:text-[var(--accent)] transition-colors cursor-pointer px-2 py-1"
                 >
                   CHAMPIONSHIPS →
                 </button>
                 <button
                   type="button"
                   onClick={() => onNavigate('comms')}
-                  className="text-xs font-medium uppercase tracking-[0.14em] text-[#090a0b] hover:text-[#02d2e3] transition-colors cursor-pointer px-2 py-1"
+                  className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--foreground)] hover:text-[var(--accent)] transition-colors cursor-pointer px-2 py-1"
                 >
                   RADIO &amp; FLAGS →
                 </button>
               </div>
-              <span className="text-[11px] uppercase tracking-[0.14em] text-[rgb(9_10_11/0.45)]">
+              <span className="text-[11px] uppercase tracking-[0.14em] text-[var(--foreground-soft)]">
                 SCROLL FOR HOT LAP TRACE ↓
               </span>
             </div>
@@ -498,29 +499,30 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
       </StickySection>
 
       {/* =================================================================== */}
-      {/* SECTION 2: CIRCUIT TELEMETRY & SEASON MAP (Dark #090a0b)            */}
+      {/* SECTION 2: CIRCUIT TELEMETRY & SEASON MAP (Dark)                    */}
       {/* =================================================================== */}
-      <StickySection zIndex={20} className="bg-[#090a0b] text-white">
+      <StickySection zIndex={20} className="bg-[var(--surface-black)] text-[var(--foreground-on-dark)]">
         <ChequeredDissolve carry="light" />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-10">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
             {/* Left Rail */}
             <div className="lg:col-span-5 space-y-5">
-              <div className="inline-flex items-center gap-2 px-2.5 py-1 border border-[#2a2d36] bg-[#0e0f14] text-[10px] font-medium uppercase tracking-[0.14em]">
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 border border-[var(--border-on-dark)] bg-[var(--surface-dark)] text-[10px] font-medium uppercase tracking-[0.14em]">
                 <span
-                  className={`w-1.5 h-1.5 rounded-full ${isDriverClinched ? 'bg-[#D4AF37]' : 'bg-[#02d2e3]'}`}
+                  className={`w-1.5 h-1.5 rounded-full ${isDriverClinched ? 'bg-[var(--accent-badge)]' : 'bg-[var(--accent-badge)]'}`}
                   aria-hidden="true"
                 />
-                <span className={isDriverClinched ? 'text-[#F5D061]' : 'text-[#02d2e3]'}>
+                <span className={isDriverClinched ? 'text-[var(--accent-badge)]' : 'text-[var(--accent)]'}>
                   {isDriverClinched ? 'WORLD CHAMPION · CHAMPIONSHIP CLINCHED' : 'CHAMPIONSHIP LEADER'}
                 </span>
               </div>
-              <h2 className="font-display text-5xl sm:text-6xl font-bold uppercase leading-[1.02] tracking-tight text-[#02d2e3]">
+              <h2 className="font-display text-5xl sm:text-6xl font-bold uppercase leading-[1.02] tracking-tight text-[var(--accent)]">
                 <ShinyText
                   text="THE SEASON SO FAR"
-                  color="#18d8f0"
-                  shineColor="#ffffff"
+                  color="var(--shiny-base-dark)"
+                  shineColor="var(--shiny-highlight-dark)"
+                  peakColor="var(--shiny-highlight-dark-peak)"
                   glow={0}
                   shineWidth={30}
                   softness={0.85}
@@ -531,10 +533,10 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                   easing="smooth"
                   trigger="view"
                 />
-                <span className="text-white">.</span>
+                <span className="text-[var(--foreground-on-dark)]">.</span>
               </h2>
-              <div className="w-16 h-[2px] bg-[#02d2e3]" aria-hidden="true" />
-              <p className="text-sm text-[#b6c1c8] leading-relaxed max-w-md">
+              <div className="w-16 h-[2px] bg-[var(--accent)]" aria-hidden="true" />
+              <p className="text-sm text-[var(--foreground-on-dark-muted)] leading-relaxed max-w-md">
                 {p1Driver
                   ? isDriverClinched
                     ? `${p1Driver.name} — ${hub?.season ?? '2026'} WORLD CHAMPION (${p1Driver.team}) clinched the Drivers' title with ${p1Driver.points} points and ${p1Driver.wins} wins${isConstructorClinched && p1Constructor ? `, while ${p1Constructor.team_name} secured the Constructors' Championship` : ''}.`
@@ -544,17 +546,17 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
 
               {/* Chamfered 277x78 Standings Plate */}
               <div
-                className="relative w-[277px] h-[78px] bg-[#0e0f14] flex items-center justify-between px-4"
+                className="relative w-[277px] h-[78px] bg-[var(--surface-dark)] flex items-center justify-between px-4"
                 style={{
                   clipPath:
                     'polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%)',
-                  border: '1px solid #02d2e3',
+                  border: '1px solid var(--accent)',
                 }}
               >
                 <div className="flex items-center gap-3">
                   <svg
                     viewBox="0 0 32 32"
-                    className="w-7 h-7 text-[#02d2e3] animate-spin"
+                    className="w-7 h-7 text-[var(--accent)] animate-spin"
                     style={{ animationDuration: '18s' }}
                     fill="none"
                     stroke="currentColor"
@@ -566,18 +568,18 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                     <path d="M3 16h26M5 10h22M5 22h22" />
                   </svg>
                   <div className="text-[10px] font-medium uppercase tracking-[0.14em] leading-tight">
-                    <span className="block text-white">F1</span>
-                    <span className="block text-[#02d2e3]">{hub?.season ?? '2026'}</span>
+                    <span className="block text-[var(--foreground-on-dark)]">F1</span>
+                    <span className="block text-[var(--accent-badge)]">{hub?.season ?? '2026'}</span>
                   </div>
                 </div>
                 <div className="text-right text-[10px] uppercase tracking-[0.1em] space-y-0.5 tabular-nums">
-                  <div className="text-white font-medium">
+                  <div className="text-[var(--foreground-on-dark)] font-medium">
                     P1 {p1Driver?.code ?? '—'} · {p1Driver?.points ?? 0}
                   </div>
-                  <div className="text-[#b6c1c8]">
+                  <div className="text-[var(--foreground-on-dark-muted)]">
                     DONE {hub?.rounds_completed ?? '—'}/{hub?.total_rounds ?? '—'}
                   </div>
-                  <div className="text-[#02d2e3]">
+                  <div className="text-[var(--accent-badge)]">
                     NEXT R{String(nextRace?.round ?? 0).padStart(2, '0')}
                   </div>
                 </div>
@@ -599,20 +601,21 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
       </StickySection>
 
       {/* =================================================================== */}
-      {/* SECTION 3: CALENDAR STRIP & PADDOCK BRIEF (Light #f7fafb + Dark Band)*/}
+      {/* SECTION 3: CALENDAR STRIP & PADDOCK BRIEF (Light + Dark Band)       */}
       {/* =================================================================== */}
-      <section className="relative z-30 bg-[#f7fafb] text-[#090a0b]">
+      <section className="relative z-30 bg-[var(--background)] text-[var(--foreground)]">
         <ChequeredDissolve carry="dark" />
 
         <div className="relative overflow-hidden">
           <ContourBackdrop tone="light" />
           <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-14 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             <div className="lg:col-span-6 space-y-5">
-              <h2 className="font-display text-5xl sm:text-6xl font-bold uppercase leading-[1.02] tracking-tight text-[#090a0b]">
+              <h2 className="font-display text-5xl sm:text-6xl font-bold uppercase leading-[1.02] tracking-tight text-[var(--foreground)]">
                 <ShinyText
                   text="FROM THE PADDOCK"
-                  color="#0b131b"
-                  shineColor="#06b6d4"
+                  color="var(--shiny-base)"
+                  shineColor="var(--shiny-highlight)"
+                  peakColor="var(--shiny-highlight-peak)"
                   glow={0}
                   shineWidth={25}
                   softness={0.88}
@@ -623,12 +626,12 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                   easing="smooth"
                   trigger="loop"
                 />
-                <span className="text-[#02d2e3]">.</span>
+                <span className="text-[var(--accent)]">.</span>
               </h2>
               {loading && !latestGp ? (
                 <Skeleton className="h-12 max-w-lg" />
               ) : (
-                <p className="text-sm text-[rgb(9_10_11/0.75)] leading-relaxed max-w-lg">
+                <p className="text-sm text-[var(--foreground-subtle)] leading-relaxed max-w-lg">
                   {latestGp
                     ? `Round ${latestGp.round} · ${latestGp.race_name} (${latestGp.circuit_name ?? latestGp.date}): ${latestGp.winner}${latestGp.winner_team ? ` (${latestGp.winner_team})` : ''} claimed victory${latestGp.p2 ? ` ahead of ${latestGp.p2}` : ''}${latestGp.p3 ? ` and ${latestGp.p3}` : ''}.`
                     : p1Driver
@@ -636,7 +639,7 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                       : 'Inspect full championship standings, mathematical title scenarios, and head-to-head driver telemetry.'}
                 </p>
               )}
-              <ChamferButton size="lg" onClick={() => onNavigate('championship')}>
+              <ChamferButton size="lg" tone="cta" onClick={() => onNavigate('championship')}>
                 EXPLORE STANDINGS
               </ChamferButton>
             </div>
@@ -647,16 +650,16 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                   <Skeleton className="h-44" />
                 ) : (
                   <div className="space-y-4">
-                    <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-[#b6c1c8]">
+                    <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-[var(--foreground-on-dark-muted)]">
                       <span>LATEST COMPLETED GP</span>
-                      <span className="text-[#02d2e3] tabular-nums">
+                      <span className="text-[var(--accent-badge)] tabular-nums">
                         {latestGp
                           ? `R${String(latestGp.round).padStart(2, '0')} · ${latestGp.date}`
                           : `R${String(hub?.rounds_completed ?? 0).padStart(2, '0')}`}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-display text-3xl font-bold uppercase text-white">
+                      <h3 className="font-display text-3xl font-bold uppercase text-[var(--foreground-on-dark)]">
                         {latestGp?.race_name ?? `${hub?.season ?? '2026'} STANDINGS LEADER`}
                       </h3>
                       {latestGp && (
@@ -666,8 +669,8 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                             onClick={() => setPaddockTab('race')}
                             className={`px-2 py-1 border cursor-pointer transition-colors ${
                               paddockTab === 'race'
-                                ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b] font-semibold'
-                                : 'border-[#2a2d36] bg-[#1b1d24] text-[#b6c1c8] hover:text-white'
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-hover-text)] font-semibold'
+                                : 'border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-[var(--foreground-on-dark-muted)] hover:text-[var(--foreground-on-dark)]'
                             }`}
                           >
                             RACE
@@ -677,8 +680,8 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                             onClick={() => setPaddockTab('qualifying')}
                             className={`px-2 py-1 border cursor-pointer transition-colors ${
                               paddockTab === 'qualifying'
-                                ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b] font-semibold'
-                                : 'border-[#2a2d36] bg-[#1b1d24] text-[#b6c1c8] hover:text-white'
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-hover-text)] font-semibold'
+                                : 'border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-[var(--foreground-on-dark-muted)] hover:text-[var(--foreground-on-dark)]'
                             }`}
                           >
                             QUALI
@@ -689,9 +692,9 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                               onClick={() => setPaddockTab('sprint')}
                               className={`px-2 py-1 border cursor-pointer transition-colors ${
                                 paddockTab === 'sprint'
-                                  ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b] font-semibold'
-                                  : 'border-[#2a2d36] bg-[#1b1d24] text-[#b6c1c8] hover:text-white'
-                              }`}
+                                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-hover-text)] font-semibold'
+                                  : 'border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-[var(--foreground-on-dark-muted)] hover:text-[var(--foreground-on-dark)]'
+                            }`}
                             >
                               SPRINT
                             </button>
@@ -701,28 +704,28 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                     </div>
 
                     {paddockTab === 'race' || !latestGp ? (
-                      <dl className="divide-y divide-[#2a2d36] border-t border-[#2a2d36] text-xs uppercase tracking-[0.1em]">
+                      <dl className="divide-y divide-[var(--border-on-dark)] border-t border-[var(--border-on-dark)] text-xs uppercase tracking-[0.1em]">
                         <div className="py-2.5 flex items-center justify-between gap-4">
-                          <dt className="text-[#b6c1c8]">P1 WINNER</dt>
-                          <dd className="font-medium text-[#02d2e3]">
+                          <dt className="text-[var(--foreground-on-dark-muted)]">P1 WINNER</dt>
+                          <dd className="font-medium text-[var(--accent-badge)]">
                             {latestGp?.winner ?? p1Driver?.name ?? '—'}
                           </dd>
                         </div>
                         <div className="py-2.5 flex items-center justify-between gap-4">
-                          <dt className="text-[#b6c1c8]">P2</dt>
-                          <dd className="font-medium text-white">
+                          <dt className="text-[var(--foreground-on-dark-muted)]">P2</dt>
+                          <dd className="font-medium text-[var(--foreground-on-dark)]">
                             {latestGp?.p2 ?? p2Driver?.name ?? '—'}
                           </dd>
                         </div>
                         <div className="py-2.5 flex items-center justify-between gap-4">
-                          <dt className="text-[#b6c1c8]">P3</dt>
-                          <dd className="font-medium text-white">
+                          <dt className="text-[var(--foreground-on-dark-muted)]">P3</dt>
+                          <dd className="font-medium text-[var(--foreground-on-dark)]">
                             {latestGp?.p3 ?? hub?.drivers?.[2]?.name ?? '—'}
                           </dd>
                         </div>
                         <div className="py-2.5 flex items-center justify-between gap-4">
-                          <dt className="text-[#b6c1c8]">FASTEST LAP</dt>
-                          <dd className="font-medium text-white tabular-nums">
+                          <dt className="text-[var(--foreground-on-dark-muted)]">FASTEST LAP</dt>
+                          <dd className="font-medium text-[var(--foreground-on-dark)] tabular-nums">
                             {latestGp?.fastest_lap ?? (p1Driver ? `${p1Driver.points} PTS` : '—')}
                           </dd>
                         </div>
@@ -731,37 +734,37 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                       <Skeleton className="h-36" />
                     ) : paddockTab === 'qualifying' ? (
                       (weekendResults?.qualifying?.length ?? 0) === 0 ? (
-                        <p className="text-xs text-[#b6c1c8] border-t border-[#2a2d36] pt-3">
+                        <p className="text-xs text-[var(--foreground-on-dark-muted)] border-t border-[var(--border-on-dark)] pt-3">
                           Qualifying times unavailable for this round.
                         </p>
                       ) : (
-                        <div className="border-t border-[#2a2d36] pt-2 max-h-48 overflow-y-auto" data-lenis-prevent>
+                        <div className="border-t border-[var(--border-on-dark)] pt-2 max-h-48 overflow-y-auto" data-lenis-prevent>
                           <table className="w-full text-left text-[11px] tabular-nums">
-                            <thead className="text-[10px] uppercase tracking-[0.12em] text-[#b6c1c8]">
+                            <thead className="text-[10px] uppercase tracking-[0.12em] text-[var(--foreground-on-dark-muted)]">
                               <tr>
                                 <th className="py-1 pr-2">P</th>
                                 <th className="py-1 pr-2">DRIVER</th>
                                 <th className="py-1 px-1.5 text-right">Q1</th>
                                 <th className="py-1 px-1.5 text-right">Q2</th>
-                                <th className="py-1 pl-1.5 text-right text-[#02d2e3]">Q3</th>
+                                <th className="py-1 pl-1.5 text-right text-[var(--accent)]">Q3</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-[#2a2d36]/60">
+                            <tbody className="divide-y divide-[var(--border-on-dark)]/60">
                               {weekendResults!.qualifying.slice(0, 10).map((row, idx) => (
                                 <tr key={`q-${row.code}-${row.position ?? idx}`}>
-                                  <td className="py-1.5 pr-2 font-semibold text-white">
+                                  <td className="py-1.5 pr-2 font-semibold text-[var(--foreground-on-dark)]">
                                     {row.position ?? idx + 1}
                                   </td>
-                                  <td className="py-1.5 pr-2 font-medium text-white">
+                                  <td className="py-1.5 pr-2 font-medium text-[var(--foreground-on-dark)]">
                                     {row.code}
                                   </td>
-                                  <td className="py-1.5 px-1.5 text-right text-[#b6c1c8]">
+                                  <td className="py-1.5 px-1.5 text-right text-[var(--foreground-on-dark-muted)]">
                                     {row.q1 ?? '—'}
                                   </td>
-                                  <td className="py-1.5 px-1.5 text-right text-[#b6c1c8]">
+                                  <td className="py-1.5 px-1.5 text-right text-[var(--foreground-on-dark-muted)]">
                                     {row.q2 ?? '—'}
                                   </td>
-                                  <td className="py-1.5 pl-1.5 text-right text-[#02d2e3] font-medium">
+                                  <td className="py-1.5 pl-1.5 text-right text-[var(--accent)] font-medium">
                                     {row.q3 ?? '—'}
                                   </td>
                                 </tr>
@@ -771,33 +774,33 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                         </div>
                       )
                     ) : (weekendResults?.sprint?.length ?? 0) === 0 ? (
-                      <p className="text-xs text-[#b6c1c8] border-t border-[#2a2d36] pt-3">
+                      <p className="text-xs text-[var(--foreground-on-dark-muted)] border-t border-[var(--border-on-dark)] pt-3">
                         No Sprint session for this Grand Prix weekend.
                       </p>
                     ) : (
-                      <div className="border-t border-[#2a2d36] pt-2 max-h-48 overflow-y-auto" data-lenis-prevent>
+                      <div className="border-t border-[var(--border-on-dark)] pt-2 max-h-48 overflow-y-auto" data-lenis-prevent>
                         <table className="w-full text-left text-[11px] tabular-nums">
-                          <thead className="text-[10px] uppercase tracking-[0.12em] text-[#b6c1c8]">
+                          <thead className="text-[10px] uppercase tracking-[0.12em] text-[var(--foreground-on-dark-muted)]">
                             <tr>
                               <th className="py-1 pr-2">P</th>
                               <th className="py-1 pr-2">DRIVER</th>
                               <th className="py-1 px-1.5 text-right">TIME / STATUS</th>
-                              <th className="py-1 pl-1.5 text-right text-[#02d2e3]">PTS</th>
+                              <th className="py-1 pl-1.5 text-right text-[var(--accent)]">PTS</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-[#2a2d36]/60">
+                          <tbody className="divide-y divide-[var(--border-on-dark)]/60">
                             {weekendResults!.sprint.slice(0, 8).map((row, idx) => (
                               <tr key={`sp-${row.code}-${row.position ?? idx}`}>
-                                <td className="py-1.5 pr-2 font-semibold text-white">
+                                <td className="py-1.5 pr-2 font-semibold text-[var(--foreground-on-dark)]">
                                   {row.position ?? idx + 1}
                                 </td>
-                                <td className="py-1.5 pr-2 font-medium text-white">
+                                <td className="py-1.5 pr-2 font-medium text-[var(--foreground-on-dark)]">
                                   {row.code}
                                 </td>
-                                <td className="py-1.5 px-1.5 text-right text-[#b6c1c8]">
+                                <td className="py-1.5 px-1.5 text-right text-[var(--foreground-on-dark-muted)]">
                                   {row.time ?? row.status ?? '—'}
                                 </td>
-                                <td className="py-1.5 pl-1.5 text-right text-[#02d2e3] font-medium">
+                                <td className="py-1.5 pl-1.5 text-right text-[var(--accent)] font-medium">
                                   {row.points}
                                 </td>
                               </tr>
@@ -815,7 +818,7 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
 
         {/* Bottom Dark Band: 5-Round Horizontal Calendar Strip */}
         {strip.length > 0 && (
-          <div className="bg-[#090a0b] text-white border-t border-[#2a2d36] py-10 px-4 sm:px-6">
+          <div className="bg-[var(--surface-black)] text-[var(--foreground-on-dark)] border-t border-[var(--border-on-dark)] py-10 px-4 sm:px-6">
             <div className="max-w-7xl mx-auto">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-stretch">
                 {strip.map((item) => {
@@ -823,46 +826,46 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
                   const inner = (
                     <div className="p-4 h-full flex flex-col justify-between gap-3">
                       <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.14em]">
-                        <span className="text-[#b6c1c8] tabular-nums">
+                        <span className="text-[var(--foreground-on-dark-muted)] tabular-nums">
                           R{String(item.round).padStart(2, '0')}
                         </span>
                         {isActive ? (
-                          <span className="inline-flex items-center gap-1.5 text-[#02d2e3] font-medium">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#02d2e3] animate-pulse" />
+                          <span className="inline-flex items-center gap-1.5 text-[var(--accent-badge)] font-medium">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-badge)] animate-pulse" />
                             {item.status}
                           </span>
                         ) : (
-                          <span className="text-[rgb(255_255_255/0.4)] tabular-nums">
+                          <span className="text-[var(--foreground-on-dark-faint)] tabular-nums">
                             {item.date}
                           </span>
                         )}
                       </div>
                       <div>
-                        <p className="font-display text-xl font-bold uppercase text-white leading-tight">
+                        <p className="font-display text-xl font-bold uppercase text-[var(--foreground-on-dark)] leading-tight">
                           {item.short_name}
                         </p>
-                        <p className="text-[11px] uppercase tracking-[0.08em] text-[#b6c1c8] truncate mt-0.5">
+                        <p className="text-[11px] uppercase tracking-[0.08em] text-[var(--foreground-on-dark-muted)] truncate mt-0.5">
                           {item.race_name}
                         </p>
                       </div>
-                      <div className="border-t border-[#2a2d36] pt-2 text-[10px] uppercase tracking-[0.12em]">
+                      <div className="border-t border-[var(--border-on-dark)] pt-2 text-[10px] uppercase tracking-[0.12em]">
                         {item.winner ? (
-                          <span className="text-[#02d2e3]">WIN · {item.winner}</span>
+                          <span className="text-[var(--accent-badge)]">WIN · {item.winner}</span>
                         ) : (
-                          <span className="text-[rgb(255_255_255/0.45)]">{item.country}</span>
+                          <span className="text-[var(--foreground-on-dark-faint)]">{item.country}</span>
                         )}
                       </div>
                     </div>
                   )
 
                   return isActive ? (
-                    <BracketPanel key={item.round} variant="dark" className="bg-[#1b1d24]">
+                    <BracketPanel key={item.round} variant="dark" className="bg-[var(--surface-dark-raised)]">
                       {inner}
                     </BracketPanel>
                   ) : (
                     <div
                       key={item.round}
-                      className="border border-[#2a2d36] bg-[#0e0f14]"
+                      className="border border-[var(--border-on-dark)] bg-[var(--surface-dark)]"
                     >
                       {inner}
                     </div>

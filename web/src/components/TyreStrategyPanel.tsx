@@ -186,12 +186,12 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
   return (
     <div className="space-y-6 animate-fadeIn">
       {/* Legend */}
-      <BracketPanel variant="dark" className="p-4 sm:p-5 border border-[#2a2d36] flex flex-wrap items-center justify-between gap-4">
+      <BracketPanel variant="dark" className="p-4 sm:p-5 border border-[var(--border-on-dark)] flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+          <h2 className="font-display text-xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
             TYRE STRATEGY &amp; STINT TIMELINE
           </h2>
-          <p className="text-[11px] uppercase tracking-[0.1em] text-[#b6c1c8]">
+          <p className="text-[11px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)]">
             SELECT ANY STINT TO INSPECT TYRE AGE, PIT LANE TIME &amp; DEGRADATION
           </p>
         </div>
@@ -199,7 +199,7 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
           {(['SOFT', 'MEDIUM', 'HARD', 'INTERMEDIATE', 'WET'] as const).map((key) => {
             const c = COMPOUND_STYLE[key]
             return (
-              <span key={key} className="inline-flex items-center gap-1.5 text-[#b6c1c8]">
+              <span key={key} className="inline-flex items-center gap-1.5 text-[var(--foreground-on-dark-muted)]">
                 <span
                   className="w-4 h-4 rounded-full inline-flex items-center justify-center text-[10px] font-bold border"
                   style={{ backgroundColor: c.bg, color: c.text, borderColor: c.border }}
@@ -215,9 +215,9 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Stint Timeline */}
-        <BracketPanel variant="dark" className="xl:col-span-8 p-4 sm:p-5 border border-[#2a2d36] space-y-2.5 overflow-x-auto">
+        <BracketPanel variant="dark" className="xl:col-span-8 p-4 sm:p-5 border border-[var(--border-on-dark)] space-y-2.5 overflow-x-auto">
           <div className="min-w-[540px] space-y-2">
-            <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.1em] text-[#b6c1c8] pl-24 pb-1.5 border-b border-[#2a2d36] tabular-nums">
+            <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)] pl-24 pb-1.5 border-b border-[var(--border-on-dark)] tabular-nums">
               <span>LAP 1</span>
               <span>LAP {Math.round(maxLap / 2)}</span>
               <span>LAP {maxLap}</span>
@@ -240,7 +240,7 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
                     </span>
                   </div>
 
-                  <div className="relative flex-1 h-7 bg-[#1b1d24] border border-[#2a2d36] overflow-hidden flex">
+                  <div className="relative flex-1 h-7 bg-[var(--surface-dark-raised)] border border-[var(--border-on-dark)] overflow-hidden flex">
                     {drv.stints.map((st) => {
                       const comp = getCompound(st.compound)
                       const leftPct = ((st.lap_start - 1) / maxLap) * 100
@@ -261,7 +261,7 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
                             color: comp.text,
                           }}
                           className={`absolute top-0.5 bottom-0.5 px-1.5 flex items-center justify-between text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-95 ${
-                            isSelected ? 'ring-2 ring-[#02d2e3] z-10' : 'opacity-90'
+                            isSelected ? 'ring-2 ring-[var(--accent)] z-10' : 'opacity-90'
                           }`}
                         >
                           <span className="truncate tabular-nums">
@@ -296,18 +296,18 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
         </BracketPanel>
 
         {/* Interactive Stint Inspector */}
-        <BracketPanel variant="dark" className="xl:col-span-4 p-5 border border-[#2a2d36] space-y-4">
+        <BracketPanel variant="dark" className="xl:col-span-4 p-5 border border-[var(--border-on-dark)] space-y-4">
           {selected ? (
             <>
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-display text-xl font-bold uppercase text-white">
+                    <span className="font-display text-xl font-bold uppercase text-[var(--foreground-on-dark)]">
                       {selected.driver.full_name}
                     </span>
                     <Badge variant="accent">STINT {selected.stint.stint_number}</Badge>
                   </div>
-                  <p className="text-[11px] uppercase tracking-[0.08em] text-[#b6c1c8] mt-0.5 tabular-nums">
+                  <p className="text-[11px] uppercase tracking-[0.08em] text-[var(--foreground-on-dark-muted)] mt-0.5 tabular-nums">
                     {selected.driver.team_name} · LAPS {selected.stint.lap_start}–{selected.stint.lap_end}
                   </p>
                 </div>
@@ -324,34 +324,34 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
               </div>
 
               <dl className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="border border-[#2a2d36] bg-[#1b1d24] p-2.5">
-                  <dt className="text-[10px] uppercase tracking-[0.1em] text-[#b6c1c8]">CONDITION</dt>
-                  <dd className="font-medium text-white mt-0.5 tabular-nums">
+                <div className="border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] p-2.5">
+                  <dt className="text-[10px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)]">CONDITION</dt>
+                  <dd className="font-medium text-[var(--foreground-on-dark)] mt-0.5 tabular-nums">
                     {selected.stint.is_fresh
                       ? 'FRESH (0L)'
                       : `SCRUBBED (${selected.stint.tyre_age_at_start}L)`}
                   </dd>
                 </div>
-                <div className="border border-[#2a2d36] bg-[#1b1d24] p-2.5">
-                  <dt className="text-[10px] uppercase tracking-[0.1em] text-[#b6c1c8]">LENGTH</dt>
-                  <dd className="font-medium text-white mt-0.5 tabular-nums">
+                <div className="border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] p-2.5">
+                  <dt className="text-[10px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)]">LENGTH</dt>
+                  <dd className="font-medium text-[var(--foreground-on-dark)] mt-0.5 tabular-nums">
                     {selected.stint.total_laps} LAPS
                   </dd>
                 </div>
-                <div className="border border-[#2a2d36] bg-[#1b1d24] p-2.5">
-                  <dt className="text-[10px] uppercase tracking-[0.1em] text-[#b6c1c8]">AVG / BEST PACE</dt>
-                  <dd className="font-medium text-[#02d2e3] mt-0.5 tabular-nums">
+                <div className="border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] p-2.5">
+                  <dt className="text-[10px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)]">AVG / BEST PACE</dt>
+                  <dd className="font-medium text-[var(--accent)] mt-0.5 tabular-nums">
                     {formatLapTime(selected.stint.avg_pace_s)}
                     {selected.stint.best_pace_s != null && (
-                      <span className="text-[11px] text-[#b6c1c8] ml-1.5">
+                      <span className="text-[11px] text-[var(--foreground-on-dark-muted)] ml-1.5">
                         ({formatLapTime(selected.stint.best_pace_s)})
                       </span>
                     )}
                   </dd>
                 </div>
-                <div className="border border-[#2a2d36] bg-[#1b1d24] p-2.5">
-                  <dt className="text-[10px] uppercase tracking-[0.1em] text-[#b6c1c8]">EST. DEG</dt>
-                  <dd className="font-medium text-white mt-0.5 tabular-nums">
+                <div className="border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] p-2.5">
+                  <dt className="text-[10px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)]">EST. DEG</dt>
+                  <dd className="font-medium text-[var(--foreground-on-dark)] mt-0.5 tabular-nums">
                     {selected.stint.deg_s_per_lap !== null
                       ? `${selected.stint.deg_s_per_lap > 0 ? '+' : ''}${selected.stint.deg_s_per_lap.toFixed(3)} s/lap`
                       : '—'}
@@ -360,8 +360,8 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
               </dl>
 
               {selected.driver.pit_stops.length > 0 && (
-                <div className="space-y-1.5 pt-2 border-t border-[#2a2d36]">
-                  <p className="text-[10px] uppercase tracking-[0.12em] text-[#b6c1c8]">PIT STOPS</p>
+                <div className="space-y-1.5 pt-2 border-t border-[var(--border-on-dark)]">
+                  <p className="text-[10px] uppercase tracking-[0.12em] text-[var(--foreground-on-dark-muted)]">PIT STOPS</p>
                   <div className="flex flex-wrap gap-2">
                     {selected.driver.pit_stops.map((pit, idx) => (
                       <Badge key={`pit-badge-${selected.driver.driver_number}-${pit.lap_number}-${idx}`} variant="neutral">
@@ -374,18 +374,18 @@ export function TyreStrategyPanel({ sessionKey }: { sessionKey: number }) {
                 </div>
               )}
 
-              <div className="pt-2 border-t border-[#2a2d36]">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-[#b6c1c8] mb-2">
+              <div className="pt-2 border-t border-[var(--border-on-dark)]">
+                <p className="text-[10px] uppercase tracking-[0.12em] text-[var(--foreground-on-dark-muted)] mb-2">
                   STINT LAP PACE PROGRESSION
                 </p>
                 <StintPaceChart
                   stint={selected.stint}
-                  color={getCompound(selected.stint.compound).bg === '#F1F5F9' ? '#02d2e3' : getCompound(selected.stint.compound).bg}
+                  color={getCompound(selected.stint.compound).bg === '#F1F5F9' ? 'var(--accent)' : getCompound(selected.stint.compound).bg}
                 />
               </div>
             </>
           ) : (
-            <p className="text-xs text-[#b6c1c8]">
+            <p className="text-xs text-[var(--foreground-on-dark-muted)]">
               Select a stint from the timeline to view its breakdown.
             </p>
           )}

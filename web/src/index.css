@@ -12,15 +12,20 @@
 :root {
   /* Light ground & ink */
   --background: #f7fafb;
+  --surface-card: #ffffff;
   --surface-muted: #ebeef1;
   --border-muted: #dfe5e9;
   --foreground: #090a0b;
   --foreground-muted: rgb(9 10 11 / 0.35);
+  --foreground-soft: rgb(9 10 11 / 0.45);
+  --foreground-mid: rgb(9 10 11 / 0.55);
+  --foreground-subtle: rgb(9 10 11 / 0.65);
 
   /* Dark surfaces & ink */
   --surface-black: #090a0b;
   --surface-dark: #0e0f14;
   --surface-dark-raised: #1b1d24;
+  --surface-dark-hover: #232630;
   --border-on-dark: #2a2d36;
   --foreground-on-dark: #ffffff;
   --foreground-on-dark-muted: #b6c1c8;
@@ -28,7 +33,31 @@
 
   /* Primary cyan accent */
   --accent: #02d2e3;
+  --accent-hover: #38bdf8;
+  --accent-hover-text: #090a0b;
+  --accent-text-on-light: #0196a3;
   --accent-muted: rgb(2 210 227 / 0.25);
+
+  /* Role-specific semantic tokens (identical to cyan/black defaults) */
+  --accent-cta: #02d2e3;
+  --accent-cta-text: #090a0b;
+  --accent-secondary: #02d2e3;
+  --accent-pitwall-bg: #0e0f14;
+  --accent-pitwall-text: #02d2e3;
+  --accent-badge: #02d2e3;
+  --accent-badge-text: #090a0b;
+  --accent-metric: #02d2e3;
+
+  /* Topographic contour & ShinyText tokens */
+  --contour-light: rgba(9, 10, 11, 0.08);
+  --contour-dark: rgba(255, 255, 255, 0.1);
+  --shiny-base: #0b131b;
+  --shiny-base-dark: #18d8f0;
+  --shiny-shine: #02d2e3;
+  --shiny-highlight: #02d2e3;
+  --shiny-highlight-peak: #02d2e3;
+  --shiny-highlight-dark: #ffffff;
+  --shiny-highlight-dark-peak: #ffffff;
 
   /* Compatibility aliases for inner pages until Phase 3 restyle */
   --pw-bg: #090a0b;
@@ -94,7 +123,7 @@ body {
 
 .pw-chamfer-btn:hover,
 .pw-chamfer-btn:focus-visible {
-  color: var(--surface-black);
+  color: var(--accent-hover-text, var(--surface-black));
 }
 
 .pw-chamfer-btn:active {

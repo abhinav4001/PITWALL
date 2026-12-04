@@ -176,7 +176,7 @@ export function AuthPage({
           : 'RESET PASSWORD'
 
   return (
-    <div className="relative min-h-screen bg-[#f7fafb] text-[#090a0b] flex flex-col overflow-hidden">
+    <div className="relative min-h-screen bg-[var(--background)] text-[var(--foreground)] flex flex-col overflow-hidden">
       <ContourBackdrop tone="light" />
 
       {/* Top Bar */}
@@ -185,7 +185,7 @@ export function AuthPage({
           type="button"
           onClick={() => onNavigate('home')}
           aria-label="Back to PitWall Home"
-          className="flex items-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#02d2e3] rounded-sm py-1"
+          className="flex items-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-sm py-1"
         >
           <BrandLogo tone="light" className="h-6 sm:h-7 w-auto" />
         </button>
@@ -193,24 +193,24 @@ export function AuthPage({
         <div className="flex items-center gap-2 text-xs uppercase tracking-[0.12em]">
           {mode === 'signin' ? (
             <>
-              <span className="hidden sm:inline text-[rgb(9_10_11/0.55)]">NO ACCOUNT YET?</span>
+              <span className="hidden sm:inline text-[var(--foreground-mid)]">NO ACCOUNT YET?</span>
               <button
                 type="button"
                 onClick={() => switchMode('signup')}
-                className="font-semibold text-[#090a0b] border-b-2 border-[#02d2e3] hover:text-[#0196a3] transition-colors cursor-pointer py-0.5"
+                className="font-semibold text-[var(--foreground)] border-b-2 border-[var(--accent)] hover:text-[var(--accent-text-on-light)] transition-colors cursor-pointer py-0.5"
               >
                 SIGN UP
               </button>
             </>
           ) : (
             <>
-              <span className="hidden sm:inline text-[rgb(9_10_11/0.55)]">
+              <span className="hidden sm:inline text-[var(--foreground-mid)]">
                 ALREADY HAVE AN ACCOUNT?
               </span>
               <button
                 type="button"
                 onClick={() => switchMode('signin')}
-                className="font-semibold text-[#090a0b] border-b-2 border-[#02d2e3] hover:text-[#0196a3] transition-colors cursor-pointer py-0.5"
+                className="font-semibold text-[var(--foreground)] border-b-2 border-[var(--accent)] hover:text-[var(--accent-text-on-light)] transition-colors cursor-pointer py-0.5"
               >
                 SIGN IN
               </button>
@@ -222,27 +222,27 @@ export function AuthPage({
       {/* Centered Auth Card */}
       <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-10">
         <div className="relative w-full max-w-[440px]">
-          {/* Angled Dark + Cyan Chamfered Accent Plate */}
+          {/* Angled Dark + Accent Chamfered Plate */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -bottom-3 -right-3 w-full h-full bg-[#090a0b]"
+            className="pointer-events-none absolute -bottom-3 -right-3 w-full h-full bg-[var(--surface-black)]"
             style={{
               clipPath: 'polygon(0 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%)',
             }}
           >
-            <div className="absolute bottom-0 left-0 right-0 h-1 bg-[#02d2e3]" />
+            <div className="absolute bottom-0 left-0 right-0 h-1 bg-[var(--accent)]" />
           </div>
 
           <BracketPanel
             variant="light"
-            bracketColor="#02d2e3"
-            className="relative bg-white border border-[#dfe5e9] p-7 sm:p-9"
+            bracketColor="var(--accent)"
+            className="relative bg-[var(--surface-card)] border border-[var(--border-muted)] p-7 sm:p-9"
           >
             <div className="mb-6">
-              <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#0196a3] mb-2">
+              <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[var(--accent-text-on-light)] mb-2">
                 PITWALL // PADDOCK ACCESS
               </div>
-              <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-tight leading-none text-[#090a0b]">
+              <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-tight leading-none text-[var(--foreground)]">
                 {headline}
               </h1>
             </div>
@@ -250,7 +250,7 @@ export function AuthPage({
             {!supabaseConfigured && (
               <div
                 role="status"
-                className="mb-5 border border-[#02d2e3] bg-[#f7fafb] px-3.5 py-2.5 text-xs text-[#090a0b]"
+                className="mb-5 border border-[var(--accent)] bg-[var(--background)] px-3.5 py-2.5 text-xs text-[var(--foreground)]"
               >
                 Supabase credentials are missing. Configure{' '}
                 <code className="font-mono">VITE_SUPABASE_URL</code> and{' '}
@@ -265,10 +265,10 @@ export function AuthPage({
                   type="button"
                   onClick={handleGoogle}
                   disabled={googleLoading || !supabaseConfigured}
-                  className="w-full h-11 px-4 border border-[#dfe5e9] bg-white hover:border-[#090a0b] hover:bg-[#f7fafb] text-[#090a0b] text-xs font-medium uppercase tracking-[0.12em] flex items-center justify-center gap-3 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full h-11 px-4 border border-[var(--border-muted)] bg-[var(--surface-card)] hover:border-[var(--foreground)] hover:bg-[var(--background)] text-[var(--foreground)] text-xs font-medium uppercase tracking-[0.12em] flex items-center justify-center gap-3 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {googleLoading ? (
-                    <span className="w-4 h-4 border-2 border-[#090a0b] border-t-transparent rounded-full animate-spin" />
+                    <span className="w-4 h-4 border-2 border-[var(--foreground)] border-t-transparent rounded-full animate-spin" />
                   ) : (
                     <GoogleGIcon />
                   )}
@@ -276,11 +276,11 @@ export function AuthPage({
                 </button>
 
                 <div className="my-6 flex items-center gap-3">
-                  <div className="flex-1 h-px bg-[#dfe5e9]" />
-                  <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.45)]">
+                  <div className="flex-1 h-px bg-[var(--border-muted)]" />
+                  <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--foreground-soft)]">
                     OR
                   </span>
-                  <div className="flex-1 h-px bg-[#dfe5e9]" />
+                  <div className="flex-1 h-px bg-[var(--border-muted)]" />
                 </div>
               </>
             )}
@@ -290,7 +290,7 @@ export function AuthPage({
                 <div>
                   <label
                     htmlFor="auth-display-name"
-                    className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.65)] mb-1.5"
+                    className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--foreground-subtle)] mb-1.5"
                   >
                     DISPLAY NAME
                   </label>
@@ -301,7 +301,7 @@ export function AuthPage({
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="e.g. Alex Vowles"
-                    className="w-full h-11 px-3.5 bg-[#f7fafb] border border-[#dfe5e9] text-sm text-[#090a0b] placeholder:text-[rgb(9_10_11/0.35)] focus:outline-none focus:border-[#02d2e3] focus:ring-1 focus:ring-[#02d2e3] transition-colors"
+                    className="w-full h-11 px-3.5 bg-[var(--background)] border border-[var(--border-muted)] text-sm text-[var(--foreground)] placeholder:text-[var(--foreground-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] transition-colors"
                   />
                 </div>
               )}
@@ -310,9 +310,9 @@ export function AuthPage({
                 <div>
                   <label
                     htmlFor="auth-email"
-                    className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.65)] mb-1.5"
+                    className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--foreground-subtle)] mb-1.5"
                   >
-                    EMAIL <span className="text-[#0196a3]">*</span>
+                    EMAIL <span className="text-[var(--accent-text-on-light)]">*</span>
                   </label>
                   <input
                     id="auth-email"
@@ -322,7 +322,7 @@ export function AuthPage({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="driver@pitwall.app"
-                    className="w-full h-11 px-3.5 bg-[#f7fafb] border border-[#dfe5e9] text-sm text-[#090a0b] placeholder:text-[rgb(9_10_11/0.35)] focus:outline-none focus:border-[#02d2e3] focus:ring-1 focus:ring-[#02d2e3] transition-colors"
+                    className="w-full h-11 px-3.5 bg-[var(--background)] border border-[var(--border-muted)] text-sm text-[var(--foreground)] placeholder:text-[var(--foreground-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] transition-colors"
                   />
                 </div>
               )}
@@ -331,9 +331,9 @@ export function AuthPage({
                 <div>
                   <label
                     htmlFor="auth-password"
-                    className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[rgb(9_10_11/0.65)] mb-1.5"
+                    className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--foreground-subtle)] mb-1.5"
                   >
-                    PASSWORD <span className="text-[#0196a3]">*</span>
+                    PASSWORD <span className="text-[var(--accent-text-on-light)]">*</span>
                   </label>
                   <div className="relative">
                     <input
@@ -344,13 +344,13 @@ export function AuthPage({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full h-11 pl-3.5 pr-16 bg-[#f7fafb] border border-[#dfe5e9] text-sm text-[#090a0b] placeholder:text-[rgb(9_10_11/0.35)] focus:outline-none focus:border-[#02d2e3] focus:ring-1 focus:ring-[#02d2e3] transition-colors"
+                      className="w-full h-11 pl-3.5 pr-16 bg-[var(--background)] border border-[var(--border-muted)] text-sm text-[var(--foreground)] placeholder:text-[var(--foreground-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] transition-colors"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[rgb(9_10_11/0.55)] hover:text-[#090a0b] cursor-pointer"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--foreground-mid)] hover:text-[var(--foreground)] cursor-pointer"
                     >
                       {showPassword ? 'HIDE' : 'SHOW'}
                     </button>
@@ -370,7 +370,7 @@ export function AuthPage({
               {notice && (
                 <div
                   role="status"
-                  className="border-l-2 border-[#02d2e3] bg-[#f0fbfd] px-3 py-2 text-xs text-[#090a0b]"
+                  className="border-l-2 border-[var(--accent)] bg-[var(--surface-muted)] px-3 py-2 text-xs text-[var(--foreground)]"
                 >
                   {notice}
                 </div>
@@ -380,6 +380,7 @@ export function AuthPage({
                 <ChamferButton
                   type="submit"
                   size="lg"
+                  tone="cta"
                   disabled={submitting || !supabaseConfigured}
                   className="w-full justify-center"
                 >
@@ -396,12 +397,12 @@ export function AuthPage({
               </div>
             </form>
 
-            <div className="mt-6 pt-5 border-t border-[#dfe5e9] flex items-center justify-between text-[11px] uppercase tracking-[0.12em]">
+            <div className="mt-6 pt-5 border-t border-[var(--border-muted)] flex items-center justify-between text-[11px] uppercase tracking-[0.12em]">
               {mode === 'forgot' ? (
                 <button
                   type="button"
                   onClick={() => switchMode('signin')}
-                  className="text-[#090a0b] hover:text-[#0196a3] font-medium cursor-pointer"
+                  className="text-[var(--foreground)] hover:text-[var(--accent-text-on-light)] font-medium cursor-pointer"
                 >
                   ← BACK TO SIGN IN
                 </button>
@@ -409,7 +410,7 @@ export function AuthPage({
                 <button
                   type="button"
                   onClick={() => switchMode('forgot')}
-                  className="text-[rgb(9_10_11/0.55)] hover:text-[#090a0b] font-medium cursor-pointer"
+                  className="text-[var(--foreground-mid)] hover:text-[var(--foreground)] font-medium cursor-pointer"
                 >
                   FORGOT YOUR PASSWORD?
                 </button>
@@ -418,7 +419,7 @@ export function AuthPage({
               <button
                 type="button"
                 onClick={() => onNavigate('home')}
-                className="text-[rgb(9_10_11/0.55)] hover:text-[#090a0b] cursor-pointer"
+                className="text-[var(--foreground-mid)] hover:text-[var(--foreground)] cursor-pointer"
               >
                 CONTINUE AS GUEST
               </button>

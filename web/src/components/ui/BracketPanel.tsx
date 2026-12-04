@@ -9,8 +9,8 @@ export interface BracketPanelProps {
 
 const VARIANT_BG: Record<NonNullable<BracketPanelProps['variant']>, string> = {
   transparent: 'bg-transparent',
-  dark: 'bg-[#0e0f14] text-white',
-  light: 'bg-[#f7fafb] text-[#090a0b]',
+  dark: 'bg-[var(--surface-dark)] text-[var(--foreground-on-dark)]',
+  light: 'bg-[var(--background)] text-[var(--foreground)]',
 }
 
 function Corner({

@@ -6,6 +6,7 @@ export interface ShinyTextProps {
   children?: React.ReactNode
   color?: string
   shineColor?: string
+  peakColor?: string
   speed?: number
   delay?: number
   shineWidth?: number
@@ -26,8 +27,9 @@ function easeInOutSine(t: number): number {
 export function ShinyText({
   text,
   children,
-  color = '#0b131b',
-  shineColor = '#02d2e3',
+  color = 'var(--shiny-base, #0b131b)',
+  shineColor = 'var(--shiny-highlight, #02d2e3)',
+  peakColor,
   speed = 3,
   delay = 1.5,
   shineWidth = 25,
@@ -133,11 +135,12 @@ export function ShinyText({
     const coreStart = Math.max(start + 1, 50 - half * 0.35)
     const coreEnd = Math.min(66, 50 + half * 0.35)
     const end = Math.min(67, 50 + half + feather)
+    const peak = peakColor ?? shineColor
     if (bandCount === 1) {
-      return `linear-gradient(120deg, ${color} ${start}%, ${shineColor} ${coreStart}%, ${shineColor} ${coreEnd}%, ${color} ${end}%)`
+      return `linear-gradient(120deg, ${color} ${start}%, ${shineColor} ${coreStart}%, ${peak} 50%, ${shineColor} ${coreEnd}%, ${color} ${end}%)`
     }
     return `linear-gradient(120deg, ${color} ${start}%, ${shineColor} ${coreStart}%, ${color} 50%, ${shineColor} ${coreEnd}%, ${color} ${end}%)`
-  }, [color, shineColor, shineWidth, softness, bands])
+  }, [color, shineColor, peakColor, shineWidth, softness, bands])
 
   const glowStyle = useMemo(
     () =>

@@ -14,13 +14,13 @@ export function EditorialFooter({
   }
 
   return (
-    <footer className="relative z-40 bg-[#02d2e3] p-4">
-      <div className="relative overflow-hidden bg-[#090a0b] text-white p-6 sm:p-10 lg:p-14">
+    <footer className="relative z-40 bg-[var(--accent)] p-4">
+      <div className="relative overflow-hidden bg-[var(--surface-black)] text-[var(--foreground-on-dark)] p-6 sm:p-10 lg:p-14">
         <ContourBackdrop tone="dark" />
 
         <div className="relative z-10 max-w-7xl mx-auto space-y-12">
           {/* Top Row */}
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#2a2d36] pb-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-on-dark)] pb-6">
             <button
               type="button"
               onClick={() => go('home')}
@@ -29,7 +29,7 @@ export function EditorialFooter({
             >
               <BrandLogo tone="dark" className="h-7 w-auto" />
             </button>
-            <p className="font-sans text-xs font-medium uppercase tracking-[0.2em] text-[#02d2e3]">
+            <p className="font-sans text-xs font-medium uppercase tracking-[0.2em] text-[var(--accent-badge)]">
               KEEP PUSHING FORWARD.
             </p>
           </div>
@@ -49,15 +49,15 @@ export function EditorialFooter({
                   key={item.id}
                   type="button"
                   onClick={() => go(item.id)}
-                  className="text-left font-display text-4xl sm:text-5xl font-bold uppercase tracking-tight leading-[0.95] text-white hover:text-[#02d2e3] transition-colors cursor-pointer w-fit"
+                  className="text-left font-display text-4xl sm:text-5xl font-bold uppercase tracking-tight leading-[0.95] text-[var(--foreground-on-dark)] hover:text-[var(--accent)] transition-colors cursor-pointer w-fit"
                 >
                   {item.label}
                 </button>
               ))}
             </nav>
 
-            <div className="md:col-span-5 space-y-3 text-xs text-[#b6c1c8]">
-              <p className="uppercase tracking-[0.14em] text-white font-medium">
+            <div className="md:col-span-5 space-y-3 text-xs text-[var(--foreground-on-dark-muted)]">
+              <p className="uppercase tracking-[0.14em] text-[var(--foreground-on-dark)] font-medium">
                 PITWALL TELEMETRY &amp; STRATEGY
               </p>
               <p className="leading-relaxed">
@@ -68,27 +68,27 @@ export function EditorialFooter({
           </div>
 
           {/* Bottom Attribution Row */}
-          <div className="border-t border-[#2a2d36] pt-6 flex flex-wrap items-center justify-between gap-4 text-[11px] uppercase tracking-[0.14em] text-[#b6c1c8]">
+          <div className="border-t border-[var(--border-on-dark)] pt-6 flex flex-wrap items-center justify-between gap-4 text-[11px] uppercase tracking-[0.14em] text-[var(--foreground-on-dark-muted)]">
             <span>PITWALL F1 · JOLPICA-F1 &amp; OPENF1 DATA</span>
             <div className="flex items-center gap-6">
               <button
                 type="button"
                 onClick={() => go('telemetry')}
-                className="hover:text-[#02d2e3] transition-colors cursor-pointer"
+                className="hover:text-[var(--accent)] transition-colors cursor-pointer"
               >
                 TELEMETRY
               </button>
               <button
                 type="button"
                 onClick={() => go('championship')}
-                className="hover:text-[#02d2e3] transition-colors cursor-pointer"
+                className="hover:text-[var(--accent)] transition-colors cursor-pointer"
               >
                 STANDINGS
               </button>
               <button
                 type="button"
                 onClick={() => go('comms')}
-                className="hover:text-[#02d2e3] transition-colors cursor-pointer"
+                className="hover:text-[var(--accent)] transition-colors cursor-pointer"
               >
                 RACE CONTROL
               </button>
