@@ -84,11 +84,12 @@ export function StrategyChatPanel({
       role: 'user',
       text: query,
     }
+    const history = messages.slice(-8).map(({ role, text }) => ({ role, text }))
     setMessages((prev) => [...prev, userEntry])
     setInput('')
     setSending(true)
 
-    const res = await api.chat(query, driverNumber ?? undefined, sessionKey, elapsedS)
+    const res = await api.chat(query, driverNumber ?? undefined, sessionKey, elapsedS, history)
     if (!mountedRef.current) return
 
     if (isUnavailable(res) || res.available === false) {

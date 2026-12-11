@@ -619,6 +619,7 @@ export function ChampionshipHub() {
               className="h-8 px-2.5 border border-[var(--border-muted)] bg-[var(--surface-card)] text-xs font-medium uppercase tracking-[0.08em] text-[var(--foreground)] focus:border-[var(--accent)] focus:outline-none cursor-pointer"
             >
               <option value="current">CURRENT SEASON</option>
+              <option value="2026">2026</option>
               <option value="2025">2025</option>
               <option value="2024">2024</option>
               <option value="2023">2023</option>

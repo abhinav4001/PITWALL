@@ -845,12 +845,19 @@ export const api = {
       { session_key: sessionKey },
       { timeoutMs: 30_000, ...options },
     ),
-  chat: (query: string, driverNumber?: number, sessionKey?: number | null, at?: number) =>
+  chat: (
+    query: string,
+    driverNumber?: number,
+    sessionKey?: number | null,
+    at?: number,
+    history?: Array<{ role: string; text: string }>,
+  ) =>
     postJson<ChatResponse>('/api/chat', {
       query,
       driver_number: driverNumber ?? null,
       session_key: sessionKey ?? null,
       at: at ?? null,
+      history: history ?? null,
     }),
 }
 

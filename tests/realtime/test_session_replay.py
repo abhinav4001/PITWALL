@@ -333,3 +333,22 @@ def test_weather_condition_reports_slippery_when_that_is_the_majority(
     ]
     summary = replayer.weather_summary()
     assert summary["condition"] == "slippery"
+
+
+def test_replay_clock_advance_avoids_truncation_drift() -> None:
+    from pitwall.realtime.session_replay import ReplayClock
+
+    clock = ReplayClock(start_ns=0, end_ns=100_000_000_000, position_ns=0)
+    # 1000 ticks of 1/60s * 60x speed = 1000 * (1/60) = 16.666... s, or fractional ns
+    step = 0.0000000009  # 0.9 ns -> int() would truncate to 0, round() rounds to 1 ns
+    for _ in range(100):
+        clock.advance(step)
+    assert clock.position_ns == 100
+
+
+def test_driver_pace_works_in_early_race_laps(replayer: SessionReplayer) -> None:
+    # Restrict driver 1 to a single clean lap and verify driver_pace returns it
+    replayer._laps[1] = [  # noqa: SLF001
+        {"lap_number": 1, "lap_duration": 91.25, "is_pit_out_lap": False},
+    ]
+    assert replayer.driver_pace(1) == pytest.approx(91.25)

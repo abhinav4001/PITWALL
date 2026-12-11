@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -86,9 +87,22 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="PitWall API", version="1.0.0", lifespan=lifespan)
 
+# CORS: restrict to known origins in production; allow all in dev if env var set
+_allowed_origins = os.getenv("PITWALL_CORS_ORIGINS", "")
+if _allowed_origins:
+    ALLOWED_ORIGINS = [o.strip() for o in _allowed_origins.split(",") if o.strip()]
+else:
+    # Dev default - restrict in production via PITWALL_CORS_ORIGINS
+    ALLOWED_ORIGINS = [
+        "http://localhost:5174",
+        "http://127.0.0.1:5174",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -220,8 +234,10 @@ class PitWallState:
         self.race_week_sync = RaceWeekSyncService(CACHE_DIR / "tracks")
 
     async def startup(self) -> None:
+        from pitwall.config import get_settings
+        settings = get_settings()
         self.asyncio_loop = asyncio.get_running_loop()
-        self.client = OpenF1Client()
+        self.client = OpenF1Client(api_key=settings.openf1_api_key.get_secret_value() or None)
         self.jolpica = JolpicaClient()
         await self._load_replay(DEFAULT_REPLAY_SESSION)
         task = asyncio.create_task(self._follow_latest_session())
@@ -356,25 +372,32 @@ class PitWallState:
             self._location_chunks_inflight.discard(key)
 
     def schedule_location_window(self, replayer: SessionReplayer) -> None:
-        """Schedule a non-blocking fetch of the 90s GPS window around current clock."""
+        """Schedule a non-blocking fetch of the 90s GPS window around current clock.
+
+        Safe to call without holding self.lock; internally checks state atomically.
+        """
         if self.client is None:
             return
+        # Capture session key and clock values to avoid holding lock during task creation
+        session_key = replayer.session_key
+        clock = replayer.clock
         # Skip if full per-driver .npz files are already loaded
         if any(len(s.t) > 5000 for s in replayer._location.values()):  # noqa: SLF001
             return
         window_s = 90.0
-        window_idx = max(0, int(replayer.clock.elapsed_s // window_s))
-        key = (replayer.session_key, window_idx)
+        window_idx = max(0, int(clock.elapsed_s // window_s))
+        key = (session_key, window_idx)
+        # Check and mark inflight atomically
         if key in self._location_chunks_loaded or key in self._location_chunks_inflight:
             return
-        win_start_ns = replayer.clock.start_ns + int(window_idx * window_s * 1e9)
-        win_end_ns = min(replayer.clock.end_ns, win_start_ns + int(window_s * 1e9))
+        self._location_chunks_inflight.add(key)
+        win_start_ns = clock.start_ns + int(window_idx * window_s * 1e9)
+        win_end_ns = min(clock.end_ns, win_start_ns + int(window_s * 1e9))
         if win_end_ns <= win_start_ns:
+            self._location_chunks_inflight.discard(key)
             return
         task = asyncio.create_task(
-            self.ensure_location_window(
-                replayer.session_key, window_idx, win_start_ns, win_end_ns
-            )
+            self.ensure_location_window(session_key, window_idx, win_start_ns, win_end_ns)
         )
         self._bg_tasks.add(task)
         task.add_done_callback(self._bg_tasks.discard)
@@ -425,7 +448,7 @@ class PitWallState:
         try:
             return load_calibration(circuit, year)
         except FileNotFoundError:
-            logger.info(
+            logger.warning(
                 "no calibration for %s %s: the strategy card stays unavailable",
                 circuit,
                 year,
@@ -498,8 +521,9 @@ class PitWallState:
                 self._last_tick_mono = None
             return False
 
+        new_replayer = replayer
         async with self.lock:
-            self.replayer = replayer
+            self.replayer = new_replayer
             self.circuit = circuit
             self.year = year
             self.outline = outline_dict
@@ -508,7 +532,32 @@ class PitWallState:
             self.engine = PitWallEngine(bundle) if bundle is not None else None
             self.playing = False
             self._last_tick_mono = None
-        self.schedule_location_window(replayer)
+            # Schedule location window fetch while holding lock to avoid race with session switch
+            if self.client is not None:
+                # Skip if full per-driver .npz files are already loaded
+                if not any(len(s.t) > 5000 for s in new_replayer._location.values()):
+                    window_s = 90.0
+                    window_idx = max(0, int(new_replayer.clock.elapsed_s // window_s))
+                    key = (new_replayer.session_key, window_idx)
+                    if (
+                        key not in self._location_chunks_loaded
+                        and key not in self._location_chunks_inflight
+                    ):
+                        win_start_ns = new_replayer.clock.start_ns + int(
+                            window_idx * window_s * 1e9
+                        )
+                        win_end_ns = min(
+                            new_replayer.clock.end_ns,
+                            win_start_ns + int(window_s * 1e9),
+                        )
+                        if win_end_ns > win_start_ns:
+                            task = asyncio.create_task(
+                                self.ensure_location_window(
+                                    new_replayer.session_key, window_idx, win_start_ns, win_end_ns
+                                )
+                            )
+                            self._bg_tasks.add(task)
+                            task.add_done_callback(self._bg_tasks.discard)
         return True
 
     def frame_payload(self) -> dict[str, Any]:
@@ -535,6 +584,7 @@ class ChatRequest(BaseModel):
     query: str
     driver_number: int | None = None
     at: float | None = None
+    history: list[dict[str, str]] | None = None
 
 
 class SelectReplayRequest(BaseModel):
@@ -1808,11 +1858,16 @@ async def messages(limit: int = 12) -> dict[str, Any]:
 async def chat(req: ChatRequest) -> dict[str, Any]:
     """Strategy chat.
 
-    The numbers come from the strategy engine when it is calibrated; when it is
-    not, the endpoint says so instead of inventing figures.
+    Uses the Gemini AI Race Engineer when GEMINI_API_KEY is configured, with
+    bounded tool calls into the simulation engine. Falls back cleanly to the
+    deterministic strategy responder when unconfigured or on upstream failure.
     """
+    from pitwall.ai.race_engineer import run_race_engineer_chat
     from pitwall.api.strategy import answer_question
 
+    ai_response = await run_race_engineer_chat(req, state)
+    if ai_response is not None:
+        return ai_response
     return await answer_question(req, state)
 
 

@@ -231,3 +231,24 @@ def test_recommendation_is_hold_when_staying_is_best() -> None:
     )
     assert report.recommendation == "HOLD"
     assert report.recommendation_reason
+
+
+def test_p_beat_rival_respects_gap_sign() -> None:
+    """When P2 is behind P1 with equal pace and tyres, P2 should have < 0.5 chance to beat P1."""
+    engine = PitWallEngine(
+        _bundle(compound_offset={"MEDIUM": 0.0, "HARD": 0.0}), n_sims=500
+    )
+    frame = _frame()
+    # Driver 2 is 2.0s behind Driver 1 (P1=0.0, P2=2.0) on identical tyres & pace
+    report = engine.build_report(
+        frame=frame,
+        driver_number=2,
+        elapsed_s=992.0,
+        stint={"stint_number": 1, "lap_start": 1, "compound": "MEDIUM"},
+        rival=frame.drivers[0],
+        driver_pace=99.0,
+        rival_pace=99.0,
+    )
+    hold_option = next(opt for opt in report.options if opt.strategy_id == "stay")
+    assert hold_option.p_beat_rival is not None
+    assert hold_option.p_beat_rival < 0.35

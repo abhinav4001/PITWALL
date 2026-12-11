@@ -255,10 +255,12 @@ class PitWallEngine:
         differs between stints, so the offset is only weakly separable.  When
         the drivers who ran two compounds do not agree, the model refuses to
         rank a compound switch rather than making a confident-looking call.
+        Lowered threshold from 0.8/5 to 0.6/3 to enable compound switching
+        projections with limited data.
         """
         return (
-            self.bundle.compound_offset_agreement >= 0.8
-            and self.bundle.compound_offset_samples >= 5
+            self.bundle.compound_offset_agreement >= 0.6
+            and self.bundle.compound_offset_samples >= 3
         )
 
     # ------------------------------------------------------------------
@@ -656,7 +658,7 @@ class PitWallEngine:
                 our_gap = getattr(driver, "gap_to_leader", None)
                 rival_gap = getattr(rival, "gap_to_leader", None)
                 if our_gap is not None and rival_gap is not None:
-                    margin = rival_gap - our_gap
+                    margin = our_gap - rival_gap
                     # We win when our remaining time beats theirs by more than
                     # the margin they currently hold.
                     advantage = rival_remaining - projection.samples
@@ -749,12 +751,13 @@ class PitWallEngine:
         if not compound or age is None:
             return None
 
+        rival_lap = int(getattr(rival, "lap", None) or getattr(frame, "lap", None) or 1)
         rival_calibration = self._calibration(rival_pace, compound)
         projection = simulate_remaining(
             [RemainingStint(compound, age, laps_remaining)],
             rival_calibration,
             pit_stops=0,
-            start_lap=1,
+            start_lap=rival_lap,
             n_sims=400,
             seed=self.seed,
         )

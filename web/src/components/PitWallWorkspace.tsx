@@ -510,7 +510,7 @@ export function PitWallWorkspace() {
             >
               {filteredSessions.map((s) => (
                 <option key={s.session_key} value={s.session_key}>
-                  {s.year} · {s.meeting_name} ({s.circuit}){s.cached ? ' ●' : ''}
+                  {s.year} · {s.meeting_name} ({s.circuit}){s.cached ? ' ●' : ' (DOWNLOAD ~30s)'}
                 </option>
               ))}
             </select>
