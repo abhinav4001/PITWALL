@@ -64,8 +64,8 @@ function TitleStatusBadge({
 }) {
   if (status === 'clinched') {
     return (
-      <span className="pw-gold-shimmer inline-flex items-center gap-1.5 px-2.5 py-0.5 border border-[#D4AF37]/70 bg-[#D4AF37]/15 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#F5D061] tabular-nums">
-        <IconTrophy className="w-3 h-3 text-[#D4AF37]" />
+      <span className="pw-gold-shimmer inline-flex items-center gap-1.5 px-2.5 py-0.5 border border-[#F3C85A]/75 bg-gradient-to-r from-[#FFF3C4]/15 via-[#E5B842]/20 to-[#B8860B]/15 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#FFF0B3] shadow-[0_0_12px_rgba(229,184,66,0.2)] tabular-nums">
+        <IconTrophy className="w-3 h-3 text-[#FFD970]" />
         <span>{championLabel}</span>
       </span>
     )
@@ -122,10 +122,10 @@ function LeaderSpotlight({
   return (
     <BracketPanel
       variant="dark"
-      bracketColor={isClinched ? '#D4AF37' : 'var(--accent)'}
+      bracketColor={isClinched ? '#F3C85A' : 'var(--accent)'}
       className={`p-6 border ${
         isClinched
-          ? 'pw-gold-shimmer border-[#9E7B23]/70 bg-gradient-to-br from-[#0e0f14] via-[#15130d] to-[#0e0f14]'
+          ? 'pw-gold-shimmer pw-champion-card'
           : 'border-[var(--border-on-dark)]'
       }`}
     >
@@ -134,16 +134,16 @@ function LeaderSpotlight({
           <div className="flex flex-wrap items-center gap-2.5">
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] ${
-                isClinched ? 'text-[#F5D061]' : 'text-[var(--accent)]'
+                isClinched ? 'text-[#FFE89E]' : 'text-[var(--accent)]'
               }`}
             >
-              <IconTrophy className={`w-3.5 h-3.5 ${isClinched ? 'text-[#D4AF37]' : ''}`} />
+              <IconTrophy className={`w-3.5 h-3.5 ${isClinched ? 'text-[#FFD970]' : ''}`} />
               <span>{isClinched ? championBadge : title}</span>
             </span>
             <span
               className={`px-2 py-0.5 border text-[10px] font-bold uppercase tracking-[0.12em] ${
                 isClinched
-                  ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#F5D061]'
+                  ? 'bg-gradient-to-b from-[#FFF3C4]/25 to-[#D4A024]/25 border-[#F3C85A]/80 text-[#FFF3C4] shadow-[inset_0_1px_0_rgba(255,244,196,0.3)]'
                   : 'bg-[var(--surface-dark-raised)] border-[var(--border-on-dark)] text-[var(--foreground-on-dark)]'
               }`}
             >
@@ -195,7 +195,7 @@ function LeaderSpotlight({
           <dt className="text-[10px] uppercase tracking-[0.12em] text-[var(--foreground-on-dark-muted)]">LEAD</dt>
           <dd
             className={`font-display text-3xl font-bold tabular-nums mt-0.5 ${
-              isClinched ? 'text-[#F5D061]' : 'text-[var(--accent-metric)]'
+              isClinched ? 'pw-gold-text' : 'text-[var(--accent-metric)]'
             }`}
           >
             +{leadMargin}
@@ -273,7 +273,7 @@ function DriversTable({
                   <tr
                     className={`transition-colors hover:bg-[var(--surface-dark-raised)]/60 ${
                       d.is_champion
-                        ? 'pw-gold-shimmer bg-[#D4AF37]/[0.07]'
+                        ? 'bg-gradient-to-r from-[#F3C85A]/[0.14] via-[#E5B842]/[0.05] to-transparent shadow-[inset_3px_0_0_#F3C85A]'
                         : isFav
                           ? 'bg-[var(--accent)]/[0.08]'
                           : isLeader
@@ -285,7 +285,7 @@ function DriversTable({
                       <span
                         className={
                           d.is_champion
-                            ? 'text-[#F5D061]'
+                            ? 'pw-gold-text'
                             : isLeader
                               ? 'text-[var(--accent)]'
                               : 'text-[var(--foreground-on-dark)]'
@@ -446,7 +446,7 @@ function ConstructorsTable({
                   key={`${c.position}-${c.team_name}`}
                   className={`transition-colors hover:bg-[var(--surface-dark-raised)]/60 ${
                     c.is_champion
-                      ? 'pw-gold-shimmer bg-[#D4AF37]/[0.07]'
+                      ? 'bg-gradient-to-r from-[#F3C85A]/[0.14] via-[#E5B842]/[0.05] to-transparent shadow-[inset_3px_0_0_#F3C85A]'
                       : isFav
                         ? 'bg-[var(--accent)]/[0.08]'
                         : isLeader
@@ -458,7 +458,7 @@ function ConstructorsTable({
                     <span
                       className={
                         c.is_champion
-                          ? 'text-[#F5D061]'
+                          ? 'pw-gold-text'
                           : isLeader
                             ? 'text-[var(--accent)]'
                             : 'text-[var(--foreground-on-dark)]'
