@@ -87,18 +87,19 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="PitWall API", version="1.0.0", lifespan=lifespan)
 
-# CORS: restrict to known origins in production; allow all in dev if env var set
-_allowed_origins = os.getenv("PITWALL_CORS_ORIGINS", "")
+# CORS: restrict to known origins in production; allow dev localhost by default
+_DEV_ORIGINS = [
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+_allowed_origins = os.getenv("PITWALL_CORS_ORIGINS") or os.getenv("CORS_ORIGINS", "")
 if _allowed_origins:
-    ALLOWED_ORIGINS = [o.strip() for o in _allowed_origins.split(",") if o.strip()]
+    _env_origins = [o.strip().rstrip("/") for o in _allowed_origins.split(",") if o.strip()]
+    ALLOWED_ORIGINS = list(dict.fromkeys([*_env_origins, *_DEV_ORIGINS]))
 else:
-    # Dev default - restrict in production via PITWALL_CORS_ORIGINS
-    ALLOWED_ORIGINS = [
-        "http://localhost:5174",
-        "http://127.0.0.1:5174",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ]
+    ALLOWED_ORIGINS = _DEV_ORIGINS
 
 app.add_middleware(
     CORSMiddleware,

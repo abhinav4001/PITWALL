@@ -6,7 +6,12 @@
  * render an honest "no data" state instead of a placeholder number.
  */
 
-export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? ''
+const rawApiBase =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
+  (import.meta.env.VITE_API_BASE as string | undefined) ??
+  (import.meta.env.DEV ? '' : 'http://127.0.0.1:8000')
+
+export const API_BASE = rawApiBase.trim().replace(/\/+$/, '')
 
 export interface Unavailable {
   available: false
