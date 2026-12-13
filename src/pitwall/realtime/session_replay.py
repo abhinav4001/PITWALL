@@ -745,13 +745,17 @@ class SessionReplayer:
         return max(laps) if laps else None
 
     # ------------------------------------------------------------------
+    def position_ns_at(self, elapsed_s: float) -> int:
+        """Resolve clamped nanosecond timestamp for ``elapsed_s`` without mutating clock."""
+        if not math.isfinite(elapsed_s):
+            return self.clock.position_ns
+        pos = int(self.clock.start_ns + max(0.0, elapsed_s) * 1e9)
+        return min(pos, self.clock.end_ns)
+
     def seek(self, elapsed_s: float) -> None:
         if not math.isfinite(elapsed_s):
             return
-        self.clock.position_ns = int(
-            self.clock.start_ns + max(0.0, elapsed_s) * 1e9
-        )
-        self.clock.position_ns = min(self.clock.position_ns, self.clock.end_ns)
+        self.clock.position_ns = self.position_ns_at(elapsed_s)
 
     def advance(self, seconds: float) -> None:
         self.clock.advance(seconds)
@@ -962,6 +966,9 @@ class SessionReplayer:
                 )
             else:
                 _, unique_idx = np.unique(new_t, return_index=True)
+                max_pts = 60_000
+                if len(unique_idx) > max_pts:
+                    unique_idx = unique_idx[-max_pts:]
                 self._location[number] = _Series(
                     new_t[unique_idx],
                     {
@@ -1017,7 +1024,22 @@ class SessionReplayer:
     # ------------------------------------------------------------------
     def frame(self, replay_speed: float = 1.0) -> RaceFrame:
         """Build the frame for the current clock position."""
-        when = self.clock.position_ns
+        return self.frame_at(None, replay_speed=replay_speed)
+
+    def frame_at(
+        self, elapsed_s: float | None = None, replay_speed: float = 1.0
+    ) -> RaceFrame:
+        """Build a read-only frame at ``elapsed_s`` without mutating ``self.clock``."""
+        when = (
+            self.clock.position_ns
+            if elapsed_s is None
+            else self.position_ns_at(elapsed_s)
+        )
+        resolved_elapsed = (
+            self.clock.elapsed_s
+            if elapsed_s is None
+            else max(0.0, (when - self.clock.start_ns) / 1e9)
+        )
         flag = self._flag_at(when)
         frames: list[DriverFrame] = []
 
@@ -1083,13 +1105,33 @@ class SessionReplayer:
             circuit=self.circuit,
             year=self.year,
             timestamp=datetime.fromtimestamp(when / 1e9, tz=UTC),
-            elapsed_s=self.clock.elapsed_s,
+            elapsed_s=resolved_elapsed,
             flag_state=flag,
             drivers=frames,
             replay_speed=replay_speed,
             total_laps=self.total_laps,
             lap=max((f.lap or 0) for f in frames) if frames else None,
         )
+
+    def world_state_at(
+        self, elapsed_s: float | None = None, replay_speed: float = 1.0
+    ) -> dict[str, Any]:
+        """Pure read-only snapshot of race state + recent messages at ``elapsed_s``."""
+        frame = self.frame_at(elapsed_s, replay_speed=replay_speed)
+        when = (
+            self.clock.position_ns
+            if elapsed_s is None
+            else self.position_ns_at(elapsed_s)
+        )
+        return {
+            "session_key": self.session_key,
+            "circuit": self.circuit,
+            "year": self.year,
+            "elapsed_s": frame.elapsed_s,
+            "duration_s": self.clock.duration_s,
+            "frame": frame,
+            "recent_messages": self.recent_messages(when, limit=10),
+        }
 
 
 def open_replayer(

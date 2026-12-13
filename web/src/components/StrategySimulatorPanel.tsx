@@ -45,7 +45,7 @@ export function StrategySimulatorPanel({
     const run = async () => {
       setLoading(true)
       setError(null)
-      const res = await api.strategies(driverNumber, debouncedAt)
+      const res = await api.strategies(driverNumber, debouncedAt, sessionKey)
       if (cancelled) return
       if (isUnavailable(res) || res.available === false) {
         setReport(null)

@@ -808,19 +808,33 @@ export const api = {
     getJson<CircuitOutline>(
       `/api/circuits/${encodeURIComponent(circuit)}/outline${year ? `?year=${year}` : ''}`,
     ),
-  currentOutline: (options?: RequestOptions) =>
-    getJson<CircuitOutline>('/api/outline/current', options),
-  frame: (at?: number, options?: RequestOptions) =>
-    getJson<RaceFrame>(`/api/positions${at !== undefined ? `?at=${at}` : ''}`, options),
-  timing: (at?: number, options?: RequestOptions) =>
-    getJson<Omit<RaceFrame, 'drivers'> & { timing: DriverPosition[]; drivers?: DriverPosition[] }>(
-      `/api/timing${at !== undefined ? `?at=${at}` : ''}`,
+  currentOutline: (options?: RequestOptions & { sessionKey?: number | null }) => {
+    const sk = options?.sessionKey
+    const qs = sk != null ? `?session_key=${encodeURIComponent(String(sk))}` : ''
+    return getJson<CircuitOutline>(`/api/outline/current${qs}`, options)
+  },
+  frame: (at?: number, options?: RequestOptions & { sessionKey?: number | null }) => {
+    const params = new URLSearchParams()
+    if (at !== undefined) params.set('at', String(at))
+    if (options?.sessionKey != null) params.set('session_key', String(options.sessionKey))
+    const qs = params.toString()
+    return getJson<RaceFrame>(`/api/positions${qs ? `?${qs}` : ''}`, options)
+  },
+  timing: (at?: number, options?: RequestOptions & { sessionKey?: number | null }) => {
+    const params = new URLSearchParams()
+    if (at !== undefined) params.set('at', String(at))
+    if (options?.sessionKey != null) params.set('session_key', String(options.sessionKey))
+    const qs = params.toString()
+    return getJson<Omit<RaceFrame, 'drivers'> & { timing: DriverPosition[]; drivers?: DriverPosition[] }>(
+      `/api/timing${qs ? `?${qs}` : ''}`,
       options,
-    ),
-  strategies: (driverNumber?: number, at?: number) => {
+    )
+  },
+  strategies: (driverNumber?: number, at?: number, sessionKey?: number | null) => {
     const params = new URLSearchParams()
     if (driverNumber !== undefined) params.set('driver_number', String(driverNumber))
     if (at !== undefined) params.set('at', String(at))
+    if (sessionKey != null) params.set('session_key', String(sessionKey))
     const query = params.toString()
     return getJson<StrategyReport>(`/api/strategies${query ? `?${query}` : ''}`)
   },
@@ -834,10 +848,16 @@ export const api = {
     ),
   driverStandings: () => getJson<DriverStanding[]>('/api/championship/drivers'),
   constructorStandings: () => getJson<ConstructorStanding[]>('/api/championship/constructors'),
-  replayControl: (action: string, speed?: number, at?: number, options?: RequestOptions) => {
+  replayControl: (
+    action: string,
+    speed?: number,
+    at?: number,
+    options?: RequestOptions & { sessionKey?: number | null },
+  ) => {
     const params = new URLSearchParams({ action })
     if (speed !== undefined) params.set('speed', String(speed))
     if (at !== undefined) params.set('at', String(at))
+    if (options?.sessionKey != null) params.set('session_key', String(options.sessionKey))
     return getJson<Record<string, unknown>>(`/api/replay/control?${params.toString()}`, options)
   },
   replaySessions: (year?: number) =>
@@ -845,7 +865,14 @@ export const api = {
       `/api/replay/sessions${year ? `?year=${year}` : ''}`,
     ),
   selectReplay: (sessionKey: number, options?: RequestOptions) =>
-    postJson<{ available: boolean; switched: boolean; session_key: number; message: string }>(
+    postJson<{
+      available: boolean
+      switched: boolean
+      session_key: number
+      duration_s?: number
+      first_active_elapsed_s?: number
+      message: string
+    }>(
       '/api/replay/select',
       { session_key: sessionKey },
       { timeoutMs: 30_000, ...options },

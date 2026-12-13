@@ -19,14 +19,16 @@ import json
 import logging
 import math
 import os
+import shutil
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -98,8 +100,9 @@ _DEV_ORIGINS = [
 ]
 _allowed_origins = os.getenv("PITWALL_CORS_ORIGINS") or os.getenv("CORS_ORIGINS", "")
 if _allowed_origins:
-    _env_origins = [o.strip().rstrip("/") for o in _allowed_origins.split(",") if o.strip()]
-    ALLOWED_ORIGINS = list(dict.fromkeys([*_env_origins, *_DEV_ORIGINS]))
+    ALLOWED_ORIGINS = [
+        o.strip().rstrip("/") for o in _allowed_origins.split(",") if o.strip()
+    ]
 else:
     ALLOWED_ORIGINS = _DEV_ORIGINS
 
@@ -150,35 +153,39 @@ def _optional(source: Any, name: str, *args: Any) -> Any:
         return None
 
 
-def _recent_messages(limit: int = 12) -> list[dict[str, Any]]:
+def _recent_messages(
+    limit: int = 12,
+    replayer: Any | None = None,
+    when_ns: int | None = None,
+) -> list[dict[str, Any]]:
     """Race-control messages from whichever source is running."""
-    if state.replayer is None:
+    target = replayer if replayer is not None else state.replayer
+    if target is None:
         return []
-    method = getattr(state.replayer, "recent_messages", None)
+    method = getattr(target, "recent_messages", None)
     if method is None:
         return []
-    clock = getattr(state.replayer, "clock", None)
+    pos_ns = when_ns
+    if pos_ns is None:
+        clock = getattr(target, "clock", None)
+        pos_ns = clock.position_ns if clock is not None else None
     try:
-        if clock is not None:
-            return method(clock.position_ns, limit=limit)
+        if pos_ns is not None:
+            return method(pos_ns, limit=limit)
         return method(limit=limit)
     except Exception:  # noqa: BLE001 - messages are a nicety
         return []
 
 
-def _weather_summary() -> dict[str, Any]:
-    """The weather for whichever source is running.
-
-    The replay has a summary of its own; a live session is summarised from
-    the hub's own weather reports, in the same shape, so the card does not
-    change between the two.
-    """
-    if state.replayer is None:
+def _weather_summary(replayer: Any | None = None) -> dict[str, Any]:
+    """The weather for whichever source is running."""
+    target = replayer if replayer is not None else state.replayer
+    if target is None:
         return _unavailable("no_replay_session_cached")
-    summary = _optional(state.replayer, "weather_summary")
+    summary = _optional(target, "weather_summary")
     if isinstance(summary, dict):
         return summary
-    readings = _optional(state.replayer, "weather") or []
+    readings = _optional(target, "weather") or []
     if not readings:
         return _unavailable(
             "no_weather_feed",
@@ -210,8 +217,25 @@ def _weather_summary() -> dict[str, Any]:
 # ----------------------------------------------------------------------
 # shared state
 # ----------------------------------------------------------------------
+MAX_CACHED_REPLAYS = 3
+
+
+@dataclass
+class CachedSession:
+    """Read-only cached replay session held in the bounded LRU."""
+
+    session_key: int
+    replayer: SessionReplayer
+    circuit: str
+    year: int
+    outline: dict[str, Any] | None
+    projection: TrackProjection | None
+    bundle: Any
+    engine: PitWallEngine | None
+
+
 class PitWallState:
-    """Holds the OpenF1/Jolpica clients, the replay engine, and track projection."""
+    """Holds the OpenF1/Jolpica clients, bounded LRU replay cache, and track projection."""
 
     def __init__(self) -> None:
         self.client: OpenF1Client | None = None
@@ -233,6 +257,129 @@ class PitWallState:
         self._bundle: Any = None
         self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._location_chunks_loaded: set[tuple[int, int]] = set()
+        self._location_chunks_inflight: set[tuple[int, int]] = set()
+        self._replay_cache: OrderedDict[int, CachedSession] = OrderedDict()
+        self._session_locks: dict[int, asyncio.Lock] = {}
+        self.default_session_key: int | None = None
+        self.race_week_sync = RaceWeekSyncService(CACHE_DIR / "tracks")
+
+    def get_session_lock(self, session_key: int) -> asyncio.Lock:
+        """Return a per-session lock so concurrent loads/downloads don't duplicate disk writes."""
+        lock = self._session_locks.get(session_key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._session_locks[session_key] = lock
+        return lock
+
+    def _put_cached_session(self, entry: CachedSession) -> None:
+        self._replay_cache[entry.session_key] = entry
+        self._replay_cache.move_to_end(entry.session_key)
+        while len(self._replay_cache) > MAX_CACHED_REPLAYS:
+            evicted_key, _ = self._replay_cache.popitem(last=False)
+            self._location_chunks_loaded = {
+                k for k in self._location_chunks_loaded if k[0] != evicted_key
+            }
+            lock = self._session_locks.get(evicted_key)
+            if lock is not None and not lock.locked():
+                self._session_locks.pop(evicted_key, None)
+            logger.info("evicted LRU replay session %s", evicted_key)
+
+    async def get_cached_session(
+        self, session_key: int | None = None, *, download_if_missing: bool = False
+    ) -> CachedSession | None:
+        """Return a read-only CachedSession from the bounded LRU (loading if cached on disk)."""
+        target_key = session_key
+        if target_key is None:
+            if self.replayer is not None:
+                target_key = self.replayer.session_key
+            else:
+                target_key = self.default_session_key
+        if target_key is None:
+            return None
+
+        if target_key in self._replay_cache:
+            self._replay_cache.move_to_end(target_key)
+            return self._replay_cache[target_key]
+
+        # Support unit tests that inject state.replayer directly without SessionPack on disk
+        if self.replayer is not None and self.replayer.session_key == target_key:
+            return CachedSession(
+                session_key=target_key,
+                replayer=self.replayer,
+                circuit=self.circuit,
+                year=self.year,
+                outline=self.outline,
+                projection=self.projection,
+                bundle=self._bundle,
+                engine=self._ensure_engine(),
+            )
+
+        async with self.get_session_lock(target_key):
+            if target_key in self._replay_cache:
+                self._replay_cache.move_to_end(target_key)
+                return self._replay_cache[target_key]
+
+            if not SessionPack.exists(target_key, SESSION_DIR):
+                if not download_if_missing:
+                    return None
+                owns_client = self.client is None
+                client = OpenF1Client() if owns_client else self.client
+                assert client is not None
+                try:
+                    await download_session(
+                        client, target_key, SESSION_DIR, include_telemetry=False
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("could not download session %s: %s", target_key, exc)
+                    return None
+                finally:
+                    if owns_client:
+                        await client.aclose()
+
+            if not SessionPack.exists(target_key, SESSION_DIR):
+                return None
+
+            entry = await asyncio.to_thread(self._build_cached_session_sync, target_key)
+            if entry is None:
+                return None
+            self._put_cached_session(entry)
+            return entry
+
+    def _build_cached_session_sync(self, session_key: int) -> CachedSession | None:
+        pack = SessionPack.load(session_key, SESSION_DIR)
+        replayer = SessionReplayer(pack)
+        replayer.seek(replayer.first_active_elapsed_s())
+        circuit = replayer.circuit
+        year = replayer.year
+        circuit_key = pack.meta.get("circuit_key")
+        outline = resolve_outline(
+            OUTLINE_DIR,
+            circuit,
+            year,
+            circuit_key=int(circuit_key) if circuit_key is not None else None,
+        )
+        if outline is None:
+            return None
+        outline_dict = outline.to_dict()
+        projection = TrackProjection.from_outline(outline.points)
+        bundle = self._bundle_for(circuit, year)
+        if bundle is None:
+            try:
+                bundle = fit_calibration(session_key, SESSION_DIR)
+            except Exception as exc:  # noqa: BLE001
+                logger.info("on-demand calibration failed for %s: %s", session_key, exc)
+                bundle = None
+        engine = PitWallEngine(bundle) if bundle is not None else None
+        return CachedSession(
+            session_key=session_key,
+            replayer=replayer,
+            circuit=circuit,
+            year=year,
+            outline=outline_dict,
+            projection=projection,
+            bundle=bundle,
+            engine=engine,
+        )
         self._location_chunks_inflight: set[tuple[int, int]] = set()
         self.race_week_sync = RaceWeekSyncService(CACHE_DIR / "tracks")
 
@@ -363,10 +510,21 @@ class PitWallState:
             )
             if rows:
                 async with self.lock:
-                    if self.replayer is not None and self.replayer.session_key == session_key:
-                        self.replayer.merge_location_rows(rows)
+                    cached = self._replay_cache.get(session_key)
+                    target_replayer = (
+                        cached.replayer
+                        if cached is not None
+                        else (
+                            self.replayer
+                            if self.replayer is not None
+                            and self.replayer.session_key == session_key
+                            else None
+                        )
+                    )
+                    if target_replayer is not None:
+                        target_replayer.merge_location_rows(rows)
                         await asyncio.to_thread(
-                            self.replayer.pack.save_location_chunk, window_idx, rows
+                            target_replayer.pack.save_location_chunk, window_idx, rows
                         )
             self._location_chunks_loaded.add(key)
         except Exception as exc:  # noqa: BLE001 - fallback interpolation stays active
@@ -374,8 +532,10 @@ class PitWallState:
         finally:
             self._location_chunks_inflight.discard(key)
 
-    def schedule_location_window(self, replayer: SessionReplayer) -> None:
-        """Schedule a non-blocking fetch of the 90s GPS window around current clock.
+    def schedule_location_window(
+        self, replayer: SessionReplayer, at_elapsed_s: float | None = None
+    ) -> None:
+        """Schedule a non-blocking fetch of the 90s GPS window around ``at_elapsed_s``.
 
         Safe to call without holding self.lock; internally checks state atomically.
         """
@@ -388,7 +548,8 @@ class PitWallState:
         if any(len(s.t) > 5000 for s in replayer._location.values()):  # noqa: SLF001
             return
         window_s = 90.0
-        window_idx = max(0, int(clock.elapsed_s // window_s))
+        target_elapsed = clock.elapsed_s if at_elapsed_s is None else max(0.0, at_elapsed_s)
+        window_idx = max(0, int(target_elapsed // window_s))
         key = (session_key, window_idx)
         # Check and mark inflight atomically
         if key in self._location_chunks_loaded or key in self._location_chunks_inflight:
@@ -525,14 +686,26 @@ class PitWallState:
             return False
 
         new_replayer = replayer
+        cached_entry = CachedSession(
+            session_key=new_replayer.session_key,
+            replayer=new_replayer,
+            circuit=circuit,
+            year=year,
+            outline=outline_dict,
+            projection=projection,
+            bundle=bundle,
+            engine=PitWallEngine(bundle) if bundle is not None else None,
+        )
         async with self.lock:
+            self._put_cached_session(cached_entry)
+            self.default_session_key = new_replayer.session_key
             self.replayer = new_replayer
             self.circuit = circuit
             self.year = year
             self.outline = outline_dict
             self.projection = projection
             self._bundle = bundle
-            self.engine = PitWallEngine(bundle) if bundle is not None else None
+            self.engine = cached_entry.engine
             self.playing = False
             self._last_tick_mono = None
             # Schedule location window fetch while holding lock to avoid race with session switch
@@ -579,36 +752,124 @@ class PitWallState:
 state = PitWallState()
 
 _CHAT_RATE_LIMIT = 15
-_CHAT_RATE_WINDOW_S = 60.0
-_chat_hits: dict[str, deque[float]] = defaultdict(deque)
+_DOWNLOAD_RATE_LIMIT = 5
+_RATE_WINDOW_S = 60.0
+_MAX_RATE_LIMIT_IPS = 5000
+_MAX_DISK_SESSIONS = 5
+_chat_hits: OrderedDict[str, deque[float]] = OrderedDict()
+_download_hits: OrderedDict[str, deque[float]] = OrderedDict()
 _switch_lock = asyncio.Lock()
 _RACE_WEEK_SYNC_COOLDOWN_S = 60.0
 _last_race_week_sync_mono: float = 0.0
 
 
-def _check_chat_rate_limit(client_ip: str) -> None:
-    """Enforce a per-IP sliding-window rate limit on AI chat requests."""
+def _client_ip_from_request(request: Request) -> str:
+    """Extract client IP safely using the rightmost proxy-appended X-Forwarded-For hop."""
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        last_hop = xff.split(",")[-1].strip()
+        if last_hop:
+            return last_hop
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_rate_limit(
+    hits_map: OrderedDict[str, deque[float]],
+    client_ip: str,
+    limit: int,
+    window_s: float,
+    detail: str,
+) -> None:
+    """Bounded per-IP sliding-window rate limiter."""
     now = time.monotonic()
-    hits = _chat_hits[client_ip]
-    while hits and now - hits[0] > _CHAT_RATE_WINDOW_S:
+    hits = hits_map.get(client_ip)
+    if hits is None:
+        while len(hits_map) >= _MAX_RATE_LIMIT_IPS:
+            hits_map.popitem(last=False)
+        hits = deque()
+        hits_map[client_ip] = hits
+    else:
+        hits_map.move_to_end(client_ip)
+
+    while hits and now - hits[0] > window_s:
         hits.popleft()
-    if len(hits) >= _CHAT_RATE_LIMIT:
+    if len(hits) >= limit:
+        retry_after = max(1, int(window_s - (now - hits[0])) + 1)
         raise HTTPException(
             status_code=429,
-            detail="Too many chat requests. Please wait a minute before trying again.",
+            detail=detail,
+            headers={"Retry-After": str(retry_after)},
         )
     hits.append(now)
+
+
+def _check_chat_rate_limit(request: Request) -> None:
+    """Enforce a per-IP sliding-window rate limit on AI chat requests."""
+    _enforce_rate_limit(
+        _chat_hits,
+        _client_ip_from_request(request),
+        _CHAT_RATE_LIMIT,
+        _RATE_WINDOW_S,
+        "Too many chat requests. Please wait a minute before trying again.",
+    )
+
+
+def _evict_disk_sessions(
+    keep_keys: set[int], max_sessions: int = _MAX_DISK_SESSIONS
+) -> None:
+    """Keep ephemeral disk usage bounded by evicting oldest non-active session packs."""
+    if not SESSION_DIR.is_dir():
+        return
+    dirs: list[tuple[float, int, Path]] = []
+    for entry in SESSION_DIR.iterdir():
+        if not entry.is_dir() or not entry.name.isdigit():
+            continue
+        sk = int(entry.name)
+        try:
+            mtime = entry.stat().st_mtime
+        except OSError:
+            continue
+        dirs.append((mtime, sk, entry))
+    if len(dirs) <= max_sessions:
+        return
+    dirs.sort(key=lambda item: item[0])
+    to_remove = len(dirs) - max_sessions
+    for _, sk, path in dirs:
+        if to_remove <= 0:
+            break
+        if sk in keep_keys or sk == DEFAULT_REPLAY_SESSION:
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        to_remove -= 1
+
+
+def _validate_finite(value: float | None, name: str) -> None:
+    if value is not None and not math.isfinite(value):
+        raise HTTPException(status_code=422, detail=f"Invalid {name} value")
+
+
+def _read_frame(replayer: Any, at: float | None, replay_speed: float) -> Any:
+    if hasattr(replayer, "frame_at"):
+        return replayer.frame_at(at, replay_speed=replay_speed)
+    if at is not None and hasattr(replayer, "seek"):
+        replayer.seek(at)
+    return replayer.frame(replay_speed=replay_speed)
 
 
 # ----------------------------------------------------------------------
 # models
 # ----------------------------------------------------------------------
+class ChatHistoryItem(BaseModel):
+    role: Literal["user", "model", "assistant", "engineer"]
+    text: str = Field(..., min_length=1, max_length=1000)
+
+
 class ChatRequest(BaseModel):
     session_key: int | None = None
     query: str = Field(..., min_length=1, max_length=1000)
     driver_number: int | None = None
     at: float | None = None
-    history: list[dict[str, str]] | None = Field(default=None, max_length=20)
+    history: list[ChatHistoryItem] | None = Field(default=None, max_length=8)
 
 
 class SelectReplayRequest(BaseModel):
@@ -629,19 +890,17 @@ async def health() -> dict[str, Any]:
 
 
 @app.get("/api/sessions/current")
-async def current_session() -> dict[str, Any]:
-    """The session the pit wall is following.
-
-    Reports the real session metadata of the replayed race and, when the
-    upstream API is reachable, the next real session on the calendar.
-    """
+async def current_session(session_key: int | None = None) -> dict[str, Any]:
+    """The session the pit wall is following (or requested via ``session_key``)."""
+    entry = await state.get_cached_session(session_key)
+    replayer = entry.replayer if entry is not None else state.replayer
     payload: dict[str, Any] = {
-        "available": state.replayer is not None,
-        "source": "openf1.session_pack" if state.replayer else "unavailable",
+        "available": replayer is not None,
+        "source": "openf1.session_pack" if replayer else "unavailable",
         "mode": "REPLAY",
     }
-    if state.replayer is not None:
-        meta = state.replayer.meta
+    if replayer is not None:
+        meta = replayer.meta
         meeting_name = meta.get("meeting_name")
         if not meeting_name:
             country = meta.get("country_name")
@@ -650,16 +909,16 @@ async def current_session() -> dict[str, Any]:
             )
         payload.update(
             {
-                "session_key": state.replayer.session_key,
-                "circuit": state.replayer.circuit,
-                "year": state.replayer.year,
+                "session_key": replayer.session_key,
+                "circuit": replayer.circuit,
+                "year": replayer.year,
                 "meeting_name": meeting_name,
                 "location": meta.get("location"),
                 "session_type": meta.get("session_type"),
                 "session_status": meta.get("status"),
                 "date_start": meta.get("date_start"),
                 "date_end": meta.get("date_end"),
-                "total_laps": getattr(state.replayer, "total_laps", None),
+                "total_laps": getattr(replayer, "total_laps", None),
                 "status": "REPLAY_ACTIVE",
             }
         )
@@ -826,27 +1085,25 @@ async def circuit_outline(circuit_name: str, year: int | None = None) -> dict[st
 
 
 @app.get("/api/outline/current")
-async def current_outline() -> dict[str, Any]:
-    """The map for whatever is being shown: the replay, or the live session.
-
-    A live session has no GPS outline - F1's live feed reports positions in
-    its own coordinate frame - so the live outline is the path the cars have
-    driven, and it fills in as they circulate.
-    """
-    projection = state.projection
+async def current_outline(session_key: int | None = None) -> dict[str, Any]:
+    """The map for whatever is being shown: the replay, or the live session."""
+    entry = await state.get_cached_session(session_key)
+    projection = entry.projection if entry is not None else state.projection
     if projection is None:
         return _unavailable("no_track_geometry")
 
-    outline = state.outline
+    outline = entry.outline if entry is not None else state.outline
+    circuit = entry.circuit if entry is not None else state.circuit
+    year = entry.year if entry is not None else state.year
     if not outline:
-        return _unavailable("outline_not_built", circuit=state.circuit, year=state.year)
+        return _unavailable("outline_not_built", circuit=circuit, year=year)
     return {
         "available": True,
         "source": outline.get("source"),
         "mode": state.mode,
         "note": None,
-        "circuit": outline.get("circuit", state.circuit),
-        "year": outline.get("year", state.year),
+        "circuit": outline.get("circuit", circuit),
+        "year": outline.get("year", year),
         "points": [
             {
                 "x": projection.project(float(p["x"]), float(p["y"]))[0],
@@ -1249,18 +1506,17 @@ async def championship_scenarios() -> dict[str, Any]:
 
 
 @app.get("/api/drivers")
-async def drivers(session_key: int | None = None) -> dict[str, Any]:
-    """The driver list of the session being followed.
-
-    The live adapter exposes drivers through its frame, while the replay
-    replayer also has a plain ``drivers`` mapping.  Going through the frame
-    keeps this endpoint working in both modes instead of raising
-    ``AttributeError`` on the live adapter.
-    """
-    if state.replayer is None:
+async def drivers(session_key: int | None = None, at: float | None = None) -> dict[str, Any]:
+    """The driver list of the session being followed."""
+    _validate_finite(at, "at")
+    entry = await state.get_cached_session(session_key)
+    if entry is None:
         return _unavailable("no_replay_session_cached")
-    async with state.lock:
-        frame = state.replayer.frame(replay_speed=state.replay_speed)
+    if at is not None or session_key is not None:
+        frame = _read_frame(entry.replayer, at, state.replay_speed)
+    else:
+        async with state.lock:
+            frame = entry.replayer.frame(replay_speed=state.replay_speed)
     return {
         "available": True,
         "source": _source_name(),
@@ -1273,42 +1529,49 @@ async def drivers(session_key: int | None = None) -> dict[str, Any]:
 async def positions(
     session_key: int | None = None, at: float | None = None
 ) -> dict[str, Any]:
-    """Car positions for every driver, projected onto the circuit.
-
-    ``at`` is the replay timestamp in seconds since the start of the session;
-    omit it for "now" in the replay.
-    """
-    if state.replayer is None or state.projection is None:
+    """Car positions for every driver, projected onto the circuit."""
+    _validate_finite(at, "at")
+    entry = await state.get_cached_session(session_key)
+    if entry is None or entry.projection is None:
         return _unavailable("no_replay_session_cached")
-    async with state.lock:
-        if at is not None:
-            state.replayer.seek(at)
-            if state.playing:
-                state._last_tick_mono = time.monotonic()
-        else:
+    replayer_ref = entry.replayer
+    projection = entry.projection
+    outline_pts = entry.outline.get("points") if entry.outline else None
+
+    if at is not None or session_key is not None:
+        target_at = replayer_ref.first_active_elapsed_s() if at is None else at
+        frame = _read_frame(replayer_ref, target_at, state.replay_speed)
+        when_ns = (
+            replayer_ref.position_ns_at(target_at)
+            if hasattr(replayer_ref, "position_ns_at")
+            else replayer_ref.clock.position_ns
+        )
+        elapsed_s = frame.elapsed_s
+    else:
+        async with state.lock:
             state.advance_clock_if_playing()
-        frame = state.replayer.frame(replay_speed=state.replay_speed)
-        payload = project_frame(frame, state.projection)
-        outline_pts = state.outline.get("points") if state.outline else None
-        if outline_pts and len(outline_pts) > 1:
-            when_ns = state.replayer.clock.position_ns
-            n_pts = len(outline_pts)
-            for idx, row in enumerate(payload["drivers"]):
-                if row.get("view_x") is not None and row.get("view_y") is not None:
-                    continue
-                prog = state.replayer.lap_progress_at(int(row["driver_number"]), when_ns)
-                if prog is None:
-                    pos_rank = row.get("position") or (idx + 1)
-                    prog = ((state.replayer.clock.elapsed_s / 90.0) - (pos_rank - 1) * 0.015) % 1.0
-                pt = outline_pts[int(prog * n_pts) % n_pts]
-                vx, vy = state.projection.project(float(pt["x"]), float(pt["y"]))
-                row["x"] = float(pt["x"])
-                row["y"] = float(pt["y"])
-                row["view_x"] = round(vx, 2)
-                row["view_y"] = round(vy, 2)
-                row["on_track"] = True
-        replayer_ref = state.replayer
-    state.schedule_location_window(replayer_ref)
+            frame = replayer_ref.frame(replay_speed=state.replay_speed)
+            when_ns = replayer_ref.clock.position_ns
+            elapsed_s = replayer_ref.clock.elapsed_s
+
+    payload = project_frame(frame, projection)
+    if outline_pts and len(outline_pts) > 1:
+        n_pts = len(outline_pts)
+        for idx, row in enumerate(payload["drivers"]):
+            if row.get("view_x") is not None and row.get("view_y") is not None:
+                continue
+            prog = replayer_ref.lap_progress_at(int(row["driver_number"]), when_ns)
+            if prog is None:
+                pos_rank = row.get("position") or (idx + 1)
+                prog = ((elapsed_s / 90.0) - (pos_rank - 1) * 0.015) % 1.0
+            pt = outline_pts[int(prog * n_pts) % n_pts]
+            vx, vy = projection.project(float(pt["x"]), float(pt["y"]))
+            row["x"] = float(pt["x"])
+            row["y"] = float(pt["y"])
+            row["view_x"] = round(vx, 2)
+            row["view_y"] = round(vy, 2)
+            row["on_track"] = True
+    state.schedule_location_window(replayer_ref, at_elapsed_s=elapsed_s)
     positions_available = any(
         row.get("view_x") is not None and row.get("view_y") is not None
         for row in payload["drivers"]
@@ -1333,15 +1596,20 @@ async def positions(
 
 @app.get("/api/telemetry")
 async def telemetry(
-    driver_number: int | None = None, at: float | None = None
+    driver_number: int | None = None,
+    at: float | None = None,
+    session_key: int | None = None,
 ) -> dict[str, Any]:
     """Telemetry for one driver (or the whole field)."""
-    if state.replayer is None:
+    _validate_finite(at, "at")
+    entry = await state.get_cached_session(session_key)
+    if entry is None:
         return _unavailable("no_replay_session_cached")
-    async with state.lock:
-        if at is not None:
-            state.replayer.seek(at)
-        frame = state.replayer.frame(replay_speed=state.replay_speed)
+    if at is not None or session_key is not None:
+        frame = _read_frame(entry.replayer, at, state.replay_speed)
+    else:
+        async with state.lock:
+            frame = entry.replayer.frame(replay_speed=state.replay_speed)
     if driver_number is None:
         selected = frame.drivers
     else:
@@ -1374,19 +1642,21 @@ async def telemetry(
 
 
 @app.get("/api/timing")
-async def timing(at: float | None = None) -> dict[str, Any]:
+async def timing(
+    at: float | None = None, session_key: int | None = None
+) -> dict[str, Any]:
     """The timing tower: order, gaps, tyres and stint ages."""
-    if state.replayer is None or state.projection is None:
+    _validate_finite(at, "at")
+    entry = await state.get_cached_session(session_key)
+    if entry is None or entry.projection is None:
         return _unavailable("no_replay_session_cached")
-    async with state.lock:
-        if at is not None:
-            state.replayer.seek(at)
-            if state.playing:
-                state._last_tick_mono = time.monotonic()
-        else:
+    if at is not None or session_key is not None:
+        frame = _read_frame(entry.replayer, at, state.replay_speed)
+    else:
+        async with state.lock:
             state.advance_clock_if_playing()
-        frame = state.replayer.frame(replay_speed=state.replay_speed)
-        payload = project_frame(frame, state.projection)
+            frame = entry.replayer.frame(replay_speed=state.replay_speed)
+    payload = project_frame(frame, entry.projection)
     return {
         "available": True,
         "source": _source_name(),
@@ -1401,11 +1671,39 @@ async def timing(at: float | None = None) -> dict[str, Any]:
 
 @app.get("/api/replay/control")
 async def replay_control(
-    action: str = "status", speed: float | None = None, at: float | None = None
+    action: str = "status",
+    speed: float | None = None,
+    at: float | None = None,
+    session_key: int | None = None,
 ) -> dict[str, Any]:
-    """Control the replay: play/pause, change speed, seek."""
-    if state.replayer is None:
+    """Read-only frame lookup when session_key/at is given; legacy clock fallback otherwise."""
+    _validate_finite(speed, "speed")
+    _validate_finite(at, "at")
+    entry = await state.get_cached_session(session_key)
+    if entry is None:
         return _unavailable("no_replay_session_cached")
+
+    # Stateless path for multi-user browser-owned clocks
+    if session_key is not None or (action == "status" and at is not None):
+        target_speed = max(0.0, min(speed, 60.0)) if speed is not None else 1.0
+        target_at = entry.replayer.first_active_elapsed_s() if at is None else at
+        frame = _read_frame(entry.replayer, target_at, target_speed)
+        payload = project_frame(frame, entry.projection) if entry.projection else {}
+        duration_s = float(getattr(entry.replayer.clock, "duration_s", 0.0) or 0.0)
+        return {
+            "available": True,
+            "source": _source_name(),
+            "action": action,
+            "session_key": entry.session_key,
+            "playing": action == "play",
+            "speed": target_speed,
+            "elapsed_s": round(float(frame.elapsed_s or 0.0), 3),
+            "duration_s": round(duration_s, 3),
+            "finished": duration_s > 0 and frame.elapsed_s >= duration_s,
+            "drivers": payload.get("drivers", []),
+        }
+
+    # Legacy singleton clock path (preserves unit test compatibility when session_key is omitted)
     async with state.lock:
         if action == "pause":
             state.advance_clock_if_playing()
@@ -1419,31 +1717,28 @@ async def replay_control(
         elif action == "reset":
             state.playing = False
             state._last_tick_mono = None
-            state.replayer.seek(state.replayer.first_active_elapsed_s())
+            entry.replayer.seek(entry.replayer.first_active_elapsed_s())
         else:
             state.advance_clock_if_playing()
 
         if speed is not None:
-            if not math.isfinite(speed):
-                raise HTTPException(status_code=422, detail="Invalid speed value")
             state.replay_speed = max(0.0, min(speed, 60.0))
             if state.replay_speed == 0.0:
                 state.playing = False
                 state._last_tick_mono = None
         if at is not None:
-            if not math.isfinite(at):
-                raise HTTPException(status_code=422, detail="Invalid seek timestamp")
-            state.replayer.seek(at)
+            entry.replayer.seek(at)
             if state.playing:
                 state._last_tick_mono = time.monotonic()
 
-        frame = state.replayer.frame(replay_speed=state.replay_speed)
-        payload = project_frame(frame, state.projection) if state.projection else {}
-        clock = getattr(state.replayer, "clock", None)
+        frame = entry.replayer.frame(replay_speed=state.replay_speed)
+        payload = project_frame(frame, entry.projection) if entry.projection else {}
+        clock = getattr(entry.replayer, "clock", None)
     return {
         "available": True,
         "source": _source_name(),
         "action": action,
+        "session_key": entry.session_key,
         "playing": state.playing,
         "speed": state.replay_speed,
         "elapsed_s": round(float(getattr(clock, "elapsed_s", 0.0) or 0.0), 3),
@@ -1674,42 +1969,46 @@ async def list_replay_sessions(year: int | None = None) -> dict[str, Any]:
 
 
 @app.post("/api/replay/select")
-async def select_replay(req: SelectReplayRequest) -> dict[str, Any]:
-    """Switch the pit wall replay to a specific Grand Prix race."""
+async def select_replay(request: Request, req: SelectReplayRequest) -> dict[str, Any]:
+    """Ensure the requested Grand Prix session is loaded in the read-only LRU cache."""
     session_key = req.session_key
     allowed_keys = {
         int(r["session_key"])
         for r in _build_full_race_catalog()
         if r.get("session_key") is not None
     }
-    is_cached = SessionPack.exists(session_key, SESSION_DIR)
-    if not is_cached and session_key not in allowed_keys:
+    was_cached = SessionPack.exists(session_key, SESSION_DIR)
+    if not was_cached and session_key not in allowed_keys:
         raise HTTPException(status_code=400, detail="Unsupported replay session_key")
 
-    async with _switch_lock:
-        if SessionPack.exists(session_key, SESSION_DIR):
-            success = await state._load_replay(session_key)
-            if success:
-                logger.info("switched to cached session %s", session_key)
-                return {
-                    "available": True,
-                    "switched": True,
-                    "session_key": session_key,
-                    "circuit": state.circuit,
-                    "year": state.year,
-                    "message": f"Loaded {state.circuit} {state.year} replay",
-                }
-        # Download and switch if not yet cached
-        success = await state._switch_replay(session_key)
-        if success:
-            return {
-                "available": True,
-                "switched": True,
-                "session_key": session_key,
-                "circuit": state.circuit,
-                "year": state.year,
-                "message": f"Downloaded and loaded {state.circuit} {state.year} replay",
-            }
+    if not was_cached:
+        _enforce_rate_limit(
+            _download_hits,
+            _client_ip_from_request(request),
+            _DOWNLOAD_RATE_LIMIT,
+            _RATE_WINDOW_S,
+            "Too many session downloads. Please wait a minute before trying again.",
+        )
+
+    entry = await state.get_cached_session(session_key, download_if_missing=True)
+    if entry is not None:
+        if state.default_session_key is None:
+            state.default_session_key = entry.session_key
+        keep_keys = set(state._replay_cache.keys())
+        if state.default_session_key is not None:
+            keep_keys.add(state.default_session_key)
+        _evict_disk_sessions(keep_keys)
+        verb = "Loaded" if was_cached else "Downloaded and loaded"
+        return {
+            "available": True,
+            "switched": True,
+            "session_key": entry.session_key,
+            "circuit": entry.circuit,
+            "year": entry.year,
+            "duration_s": round(float(entry.replayer.clock.duration_s or 0.0), 3),
+            "first_active_elapsed_s": round(float(entry.replayer.first_active_elapsed_s()), 3),
+            "message": f"{verb} {entry.circuit} {entry.year} replay",
+        }
     return _unavailable(
         "replay_load_failed",
         session_key=session_key,
@@ -1719,91 +2018,97 @@ async def select_replay(req: SelectReplayRequest) -> dict[str, Any]:
 
 @app.get("/api/strategies")
 async def strategies(
-    driver_number: int | None = None, at: float | None = None
+    driver_number: int | None = None,
+    at: float | None = None,
+    session_key: int | None = None,
 ) -> dict[str, Any]:
-    """The pit-wall report: tyres, pace, ranked strategies and alerts.
-
-    Engine-gated: when no calibration bundle exists for the circuit the
-    endpoint says so instead of producing plausible-looking numbers.
-    """
-    if state.replayer is None:
+    """The pit-wall report: tyres, pace, ranked strategies and alerts."""
+    _validate_finite(at, "at")
+    entry = await state.get_cached_session(session_key)
+    if entry is None:
         return _unavailable("no_replay_session_cached")
 
-    engine = state._ensure_engine()
+    engine = entry.engine
+    if engine is None and (session_key is None or entry.replayer is state.replayer):
+        engine = state._ensure_engine()
     if engine is None:
         return _unavailable(
             "engine_not_calibrated",
-            circuit=state.circuit,
-            year=state.year,
+            circuit=entry.circuit,
+            year=entry.year,
         )
 
-    async with state.lock:
-        if at is not None:
-            state.replayer.seek(at)
-            if state.playing:
-                state._last_tick_mono = time.monotonic()
-        else:
+    replayer = entry.replayer
+    if at is not None or session_key is not None:
+        frame = _read_frame(replayer, at, state.replay_speed)
+    else:
+        async with state.lock:
             state.advance_clock_if_playing()
-        if driver_number is not None:
-            state.focus_driver = driver_number
-        frame = state.replayer.frame(replay_speed=state.replay_speed)
-        driver_number = driver_number or state.focus_driver
-        if driver_number is None:
-            leader = frame.drivers[0] if frame.drivers else None
-            driver_number = leader.driver_number if leader else None
-        if driver_number is None:
-            return _unavailable("no_driver_context")
+            frame = replayer.frame(replay_speed=state.replay_speed)
 
-        driver = next(
-            (d for d in frame.drivers if d.driver_number == driver_number), None
-        )
-        if driver is None:
-            return _unavailable("driver_not_in_session", driver_number=driver_number)
+    target_driver = (
+        driver_number
+        if session_key is not None
+        else (driver_number or state.focus_driver)
+    )
+    if target_driver is None:
+        leader = frame.drivers[0] if frame.drivers else None
+        target_driver = leader.driver_number if leader else None
+    if target_driver is None:
+        return _unavailable("no_driver_context")
 
-        rival = state._rival_for(frame, driver)
-        elapsed = _optional(state.replayer, "elapsed_race_time", driver_number, driver.lap or 1)
-        stint = _optional(state.replayer, "stint_for", driver_number, driver.lap)
-        pace = _optional(state.replayer, "driver_pace", driver_number, driver.lap)
-        rival_pace = (
-            _optional(state.replayer, "driver_pace", rival.driver_number, rival.lap)
-            if rival is not None
-            else None
+    driver = next(
+        (d for d in frame.drivers if d.driver_number == target_driver), None
+    )
+    if driver is None:
+        return _unavailable("driver_not_in_session", driver_number=target_driver)
+
+    rival = state._rival_for(frame, driver)
+    elapsed = _optional(replayer, "elapsed_race_time", target_driver, driver.lap or 1)
+    stint = _optional(replayer, "stint_for", target_driver, driver.lap)
+    pace = _optional(replayer, "driver_pace", target_driver, driver.lap)
+    rival_pace = (
+        _optional(replayer, "driver_pace", rival.driver_number, rival.lap)
+        if rival is not None
+        else None
+    )
+    clock = getattr(replayer, "clock", None)
+    when_ns = (
+        replayer.position_ns_at(at)
+        if at is not None and hasattr(replayer, "position_ns_at")
+        else (clock.position_ns if clock is not None else None)
+    )
+    try:
+        messages = (
+            replayer.recent_messages(when_ns, limit=6)
+            if when_ns is not None
+            else replayer.recent_messages(limit=6)
         )
-        clock = getattr(state.replayer, "clock", None)
-        try:
-            messages = (
-                state.replayer.recent_messages(clock.position_ns, limit=6)
-                if clock is not None
-                else state.replayer.recent_messages(limit=6)
-            )
-        except Exception:  # noqa: BLE001 - messages are a nicety
-            messages = []
-        report = engine.build_report(
-            frame=frame,
-            driver_number=driver_number,
-            elapsed_s=elapsed or 0.0,
-            stint=stint,
-            rival=rival,
-            messages=messages,
-            driver_pace=pace,
-            rival_pace=rival_pace,
-        )
+    except Exception:  # noqa: BLE001 - messages are a nicety
+        messages = []
+    report = engine.build_report(
+        frame=frame,
+        driver_number=target_driver,
+        elapsed_s=elapsed or 0.0,
+        stint=stint,
+        rival=rival,
+        messages=messages,
+        driver_pace=pace,
+        rival_pace=rival_pace,
+    )
     return report.to_dict()
 
 
 @app.get("/api/weather")
-async def weather() -> dict[str, Any]:
-    """The real weather over the track.
-
-    OpenF1 publishes a per-minute weather feed for every session - air and
-    track temperature, humidity, pressure, wind and rainfall.  That is what
-    is shown.  The race-control broadcasts (the rain-risk briefing and the
-    track surface reports) are the fallback for sessions whose weather feed
-    was not retained.
-    """
-    if state.replayer is None:
+async def weather(
+    session_key: int | None = None, at: float | None = None
+) -> dict[str, Any]:
+    """The real weather over the track."""
+    _validate_finite(at, "at")
+    entry = await state.get_cached_session(session_key)
+    if entry is None:
         return _unavailable("no_replay_session_cached")
-    summary = _weather_summary()
+    summary = _weather_summary(entry.replayer)
     if not summary.get("available"):
         return _unavailable(
             "no_weather_feed",
@@ -1816,7 +2121,11 @@ async def weather() -> dict[str, Any]:
 
 
 @app.get("/api/radio")
-async def radio(limit: int = 30) -> dict[str, Any]:
+async def radio(
+    limit: int = Query(default=30, ge=1, le=200),
+    session_key: int | None = None,
+    at: float | None = None,
+) -> dict[str, Any]:
     """Team radio: the calls and their audio.
 
     Every call is an MP3 on F1's public static archive and is played straight
@@ -1827,10 +2136,13 @@ async def radio(limit: int = 30) -> dict[str, Any]:
     calls are fetched once, when the session is prepared, and served from the
     cache afterwards.
     """
-    if state.replayer is None:
+    _validate_finite(at, "at")
+    entry = await state.get_cached_session(session_key)
+    if entry is None:
         return _unavailable("no_replay_session_cached")
+    replayer = entry.replayer
 
-    messages = _raw_radio(SESSION_DIR / str(state.replayer.session_key))
+    messages = _raw_radio(SESSION_DIR / str(replayer.session_key))
     if not messages:
         return {
             "available": False,
@@ -1848,8 +2160,11 @@ async def radio(limit: int = 30) -> dict[str, Any]:
     # The radio plays out with the race: only the calls that have already
     # happened by now are shown, so a call appears at the moment it is made
     # rather than the whole session appearing at once.
-    clock = getattr(state.replayer, "clock", None)
-    position = getattr(clock, "position_ns", 0) if clock is not None else 0
+    if at is not None and hasattr(replayer, "position_ns_at"):
+        position = replayer.position_ns_at(at)
+    else:
+        clock = getattr(replayer, "clock", None)
+        position = getattr(clock, "position_ns", 0) if clock is not None else 0
     if position:
         upto = datetime.fromtimestamp(position / 1e9, tz=UTC)
         in_play = []
@@ -1893,14 +2208,25 @@ def _raw_radio(directory: Path) -> list[RadioMessage]:
 
 
 @app.get("/api/messages")
-async def messages(limit: int = 12) -> dict[str, Any]:
+async def messages(
+    limit: int = Query(default=12, ge=1, le=200),
+    session_key: int | None = None,
+    at: float | None = None,
+) -> dict[str, Any]:
     """Recent race-control messages."""
-    if state.replayer is None:
+    _validate_finite(at, "at")
+    entry = await state.get_cached_session(session_key)
+    if entry is None:
         return _unavailable("no_replay_session_cached")
+    when_ns = (
+        entry.replayer.position_ns_at(at)
+        if at is not None and hasattr(entry.replayer, "position_ns_at")
+        else None
+    )
     return {
         "available": True,
         "source": "openf1.race_control",
-        "messages": _recent_messages(limit),
+        "messages": _recent_messages(limit, replayer=entry.replayer, when_ns=when_ns),
     }
 
 
@@ -1912,8 +2238,8 @@ async def chat(request: Request, req: ChatRequest) -> dict[str, Any]:
     bounded tool calls into the simulation engine. Falls back cleanly to the
     deterministic strategy responder when unconfigured or on upstream failure.
     """
-    client_ip = request.client.host if request.client else "unknown"
-    _check_chat_rate_limit(client_ip)
+    _validate_finite(req.at, "at")
+    _check_chat_rate_limit(request)
 
     from pitwall.ai.race_engineer import run_race_engineer_chat
     from pitwall.api.strategy import answer_question

@@ -132,20 +132,37 @@ async def answer_question(request: Any, state: Any) -> dict[str, Any]:
     """Answer a pit-wall question using the simulation engine."""
     query = (request.query or "").lower()
 
-    replayer = state.replayer
+    replayer = getattr(state, "replayer", None)
+    session_key = getattr(request, "session_key", None)
+    if hasattr(state, "get_cached_session"):
+        cached = await state.get_cached_session(session_key)
+        if cached is not None:
+            replayer = cached.replayer
+
     if replayer is None:
         return _unavailable(
             "no_replay_session_cached",
             "No session is loaded, so the strategy engine has nothing to work from.",
         )
 
-    async with state.lock:
-        req_at = getattr(request, "at", None)
-        if req_at is not None:
-            replayer.seek(req_at)
-        elif hasattr(state, "advance_clock_if_playing"):
-            state.advance_clock_if_playing()
-        frame = replayer.frame(replay_speed=state.replay_speed)
+    req_at = getattr(request, "at", None)
+    speed = getattr(state, "replay_speed", 1.0)
+    if req_at is not None:
+        if hasattr(replayer, "frame_at"):
+            frame = replayer.frame_at(req_at, replay_speed=speed)
+        else:
+            async with state.lock:
+                replayer.seek(req_at)
+                frame = replayer.frame(replay_speed=speed)
+    else:
+        async with state.lock:
+            if hasattr(state, "advance_clock_if_playing"):
+                state.advance_clock_if_playing()
+            frame = (
+                replayer.frame_at(None, replay_speed=speed)
+                if hasattr(replayer, "frame_at")
+                else replayer.frame(replay_speed=speed)
+            )
 
     driver_number = request.driver_number
     if driver_number is None:

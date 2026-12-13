@@ -418,3 +418,72 @@ def test_lazy_location_chunk_does_not_truncate_race_duration(tmp_path: Path) -> 
     replayer = SessionReplayer(SessionPack.load(99999, tmp_path))
     assert replayer.clock.duration_s > 4500.0
     assert replayer.total_laps == 58
+
+
+def test_frame_at_is_pure_and_concurrent_reads_do_not_clobber(
+    replayer: SessionReplayer,
+) -> None:
+    replayer.seek(10.0)
+    initial_pos = replayer.clock.position_ns
+
+    frame_green = replayer.frame_at(10.0)
+    frame_yellow = replayer.frame_at(30.0)
+    frame_later = replayer.frame_at(60.0)
+
+    assert frame_green.flag_state is FlagState.GREEN
+    assert frame_yellow.flag_state is FlagState.YELLOW
+    assert frame_later.flag_state is FlagState.GREEN
+    assert frame_green.elapsed_s == pytest.approx(10.0)
+    assert frame_yellow.elapsed_s == pytest.approx(30.0)
+    assert frame_later.elapsed_s == pytest.approx(60.0)
+    assert replayer.clock.position_ns == initial_pos
+
+
+def test_merge_location_rows_deduplicates_and_caps_memory(
+    replayer: SessionReplayer,
+) -> None:
+    base_ts = datetime(2024, 1, 1, 12, 0, 0, tzinfo=UTC)
+    dup_rows = [
+        {"driver_number": 1, "date": base_ts.isoformat(), "x": 100.0, "y": 200.0},
+        {"driver_number": 1, "date": base_ts.isoformat(), "x": 100.0, "y": 200.0},
+    ]
+    replayer.merge_location_rows(dup_rows)
+    series = replayer._location[1]
+    assert len(series.t) == len(set(series.t.tolist()))
+
+    # Exceeding the 60,000-point cap evicts oldest points cleanly
+    many_rows = [
+        {
+            "driver_number": 99,
+            "date": (base_ts + timedelta(milliseconds=i * 10)).isoformat(),
+            "x": float(i),
+            "y": float(i),
+        }
+        for i in range(60_500)
+    ]
+    replayer.merge_location_rows(many_rows)
+    assert len(replayer._location[99].t) == 60_000
+
+    # Subsequent merge enforces the 60,000-point cap
+    replayer.merge_location_rows(
+        [
+            {
+                "driver_number": 99,
+                "date": (base_ts + timedelta(seconds=700)).isoformat(),
+                "x": 1.0,
+                "y": 1.0,
+            }
+        ]
+    )
+    assert len(replayer._location[99].t) <= 60_000
+
+
+def test_outline_path_rejects_traversal(tmp_path: Path) -> None:
+    from pitwall.data.track import outline_path
+
+    with pytest.raises(ValueError):
+        outline_path(tmp_path, "../secret", 2024)
+    with pytest.raises(ValueError):
+        outline_path(tmp_path, "sub/circuit", 2024)
+    with pytest.raises(ValueError):
+        outline_path(tmp_path, "sub\\circuit", 2024)

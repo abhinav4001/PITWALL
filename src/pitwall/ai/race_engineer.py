@@ -715,13 +715,17 @@ def _build_contents(
     contents: list[dict[str, Any]] = []
     if history:
         for entry in history[-MAX_HISTORY_MESSAGES:]:
-            if not isinstance(entry, dict):
-                continue
-            text = str(entry.get("text") or entry.get("content") or "").strip()[:1000]
+            if isinstance(entry, dict):
+                raw_text = entry.get("text") or entry.get("content") or ""
+                raw_role = entry.get("role") or "user"
+            else:
+                raw_text = getattr(entry, "text", None) or getattr(entry, "content", None) or ""
+                raw_role = getattr(entry, "role", None) or "user"
+            text = str(raw_text).strip()[:1000]
             if not text:
                 continue
-            raw_role = str(entry.get("role") or "user").lower()
-            role = "model" if raw_role in {"model", "assistant", "engineer"} else "user"
+            role_norm = str(raw_role).lower()
+            role = "model" if role_norm in {"model", "assistant", "engineer"} else "user"
             contents.append({"role": role, "parts": [{"text": text}]})
 
     focus = f" (Focus driver #{driver_number})" if driver_number is not None else ""
@@ -738,15 +742,32 @@ async def run_race_engineer_chat(request: Any, state: Any) -> dict[str, Any] | N
         return None
 
     replayer = getattr(state, "replayer", None)
+    session_key = getattr(request, "session_key", None)
+    if hasattr(state, "get_cached_session"):
+        cached = await state.get_cached_session(session_key)
+        if cached is not None:
+            replayer = cached.replayer
+
     frame = None
     if replayer is not None:
-        async with state.lock:
-            req_at = getattr(request, "at", None)
-            if req_at is not None:
-                replayer.seek(req_at)
-            elif hasattr(state, "advance_clock_if_playing"):
-                state.advance_clock_if_playing()
-            frame = replayer.frame(replay_speed=getattr(state, "replay_speed", 1.0))
+        req_at = getattr(request, "at", None)
+        speed = getattr(state, "replay_speed", 1.0)
+        if req_at is not None:
+            if hasattr(replayer, "frame_at"):
+                frame = replayer.frame_at(req_at, replay_speed=speed)
+            else:
+                async with state.lock:
+                    replayer.seek(req_at)
+                    frame = replayer.frame(replay_speed=speed)
+        else:
+            async with state.lock:
+                if hasattr(state, "advance_clock_if_playing"):
+                    state.advance_clock_if_playing()
+                frame = (
+                    replayer.frame_at(None, replay_speed=speed)
+                    if hasattr(replayer, "frame_at")
+                    else replayer.frame(replay_speed=speed)
+                )
 
     snapshot = build_world_state_snapshot(state, frame)
     history = getattr(request, "history", None)

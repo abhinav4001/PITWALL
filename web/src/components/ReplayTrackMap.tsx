@@ -90,6 +90,14 @@ export function ReplayTrackMap({
 
   const carGroupRefs = useRef<Map<number, SVGGElement>>(new Map())
   const interpRef = useRef<Map<number, CarInterpState>>(new Map())
+  const lastCircuitRef = useRef<string | undefined>(undefined)
+
+  useEffect(() => {
+    if (lastCircuitRef.current !== outline?.circuit) {
+      lastCircuitRef.current = outline?.circuit
+      interpRef.current.clear()
+    }
+  }, [outline?.circuit])
 
   useEffect(() => {
     const now = performance.now()

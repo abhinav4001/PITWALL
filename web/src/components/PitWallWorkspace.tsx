@@ -87,6 +87,19 @@ export function PitWallWorkspace() {
   const [speed, setSpeed] = useState<number>(1)
   const [elapsedS, setElapsedS] = useState<number>(0)
   const [durationS, setDurationS] = useState<number>(0)
+  const activeSessionKeyRef = useRef<number | null>(null)
+  const durationRef = useRef(0)
+  const speedRef = useRef(1)
+  activeSessionKeyRef.current = activeSessionKey
+  durationRef.current = durationS
+  speedRef.current = speed
+
+  const computeLocalElapsed = useCallback(() => {
+    const { baseElapsed, syncedAtMs, duration } = clockSyncRef.current
+    const dtSec = Math.max(0, (performance.now() - syncedAtMs) / 1000)
+    const cap = duration > 0 ? duration : Number.MAX_SAFE_INTEGER
+    return Math.min(cap, baseElapsed + dtSec * speedRef.current)
+  }, [])
   const [currentLap, setCurrentLap] = useState<number | null>(null)
   const [totalLaps, setTotalLaps] = useState<number | null>(null)
   const [flagState, setFlagState] = useState<FlagState>('GREEN')
@@ -98,6 +111,7 @@ export function PitWallWorkspace() {
   const [selectedDriverNum, setSelectedDriverNum] = useState<number | null>(null)
 
   const pollInFlightRef = useRef(false)
+  const pollAbortRef = useRef<AbortController | null>(null)
   const selectAbortRef = useRef<AbortController | null>(null)
   const sessionSwitchIdRef = useRef(0)
   const clockSyncRef = useRef<{ baseElapsed: number; syncedAtMs: number; duration: number }>({
@@ -111,22 +125,32 @@ export function PitWallWorkspace() {
   useEffect(() => {
     return () => {
       selectAbortRef.current?.abort()
+      pollAbortRef.current?.abort()
     }
   }, [])
 
   const applyFrameState = useCallback(
-    (frameRes: Awaited<ReturnType<typeof api.frame>>) => {
+    (frameRes: Awaited<ReturnType<typeof api.frame>>, syncClock = false) => {
       if (isUnavailable(frameRes)) {
         setPositionsAvailable(false)
         return
       }
-      const nextElapsed = Number(frameRes.elapsed_s ?? 0)
-      if (Number.isFinite(nextElapsed)) {
-        setElapsedS(nextElapsed)
-        clockSyncRef.current = {
-          baseElapsed: nextElapsed,
-          syncedAtMs: performance.now(),
-          duration: durationS,
+      if (
+        activeSessionKeyRef.current !== null &&
+        frameRes.session_key !== undefined &&
+        frameRes.session_key !== activeSessionKeyRef.current
+      ) {
+        return
+      }
+      if (syncClock) {
+        const nextElapsed = Number(frameRes.elapsed_s ?? 0)
+        if (Number.isFinite(nextElapsed)) {
+          setElapsedS(nextElapsed)
+          clockSyncRef.current = {
+            baseElapsed: nextElapsed,
+            syncedAtMs: performance.now(),
+            duration: durationRef.current,
+          }
         }
       }
       const rows = frameRes.drivers ?? []
@@ -142,45 +166,65 @@ export function PitWallWorkspace() {
         return rows[0]?.driver_number ?? null
       })
     },
-    [durationS],
+    [],
   )
 
   const syncFrameAndControl = useCallback(
-    async (at?: number) => {
+    async (at?: number, sessionKeyOverride?: number | null) => {
+      const sk = sessionKeyOverride !== undefined ? sessionKeyOverride : activeSessionKeyRef.current
+      const switchIdAtStart = sessionSwitchIdRef.current
+      pollAbortRef.current?.abort()
+      const pollController = new AbortController()
+      pollAbortRef.current = pollController
+
       if (at === undefined && isPlaying) {
-        const frameRes = await api.frame()
-        applyFrameState(frameRes)
-        if (!isUnavailable(frameRes) && durationS > 0 && frameRes.elapsed_s >= durationS) {
+        const localAt = computeLocalElapsed()
+        setElapsedS(localAt)
+        const frameRes = await api.frame(localAt, {
+          sessionKey: sk,
+          signal: pollController.signal,
+        })
+        if (pollController.signal.aborted || sessionSwitchIdRef.current !== switchIdAtStart) return
+        applyFrameState(frameRes, false)
+        if (!isUnavailable(frameRes) && durationRef.current > 0 && localAt >= durationRef.current) {
           setIsPlaying(false)
         }
         return
       }
 
+      const targetAt = at ?? elapsedS
+      clockSyncRef.current = {
+        baseElapsed: targetAt,
+        syncedAtMs: performance.now(),
+        duration: durationRef.current,
+      }
       const [ctrlRes, frameRes] = await Promise.all([
-        api.replayControl('status', undefined, at),
-        api.frame(at),
+        api.replayControl('status', speedRef.current, targetAt, {
+          sessionKey: sk,
+          signal: pollController.signal,
+        }),
+        api.frame(targetAt, { sessionKey: sk, signal: pollController.signal }),
       ])
+      if (pollController.signal.aborted || sessionSwitchIdRef.current !== switchIdAtStart) return
 
       if (!isUnavailable(ctrlRes)) {
-        const nextElapsed = Number(ctrlRes.elapsed_s ?? 0)
-        const nextDuration = Number(ctrlRes.duration_s ?? 0)
-        const nextSpeed = Number(ctrlRes.speed ?? 0)
-        if (Number.isFinite(nextDuration)) setDurationS(nextDuration)
+        const nextElapsed = Number(ctrlRes.elapsed_s ?? targetAt)
+        const nextDuration = Number(ctrlRes.duration_s ?? durationRef.current)
+        if (Number.isFinite(nextDuration) && nextDuration > 0) setDurationS(nextDuration)
         if (Number.isFinite(nextElapsed)) {
           setElapsedS(nextElapsed)
           clockSyncRef.current = {
             baseElapsed: nextElapsed,
             syncedAtMs: performance.now(),
-            duration: Number.isFinite(nextDuration) ? nextDuration : durationS,
+            duration: Number.isFinite(nextDuration) ? nextDuration : durationRef.current,
           }
         }
-        if (Number.isFinite(nextSpeed) && nextSpeed > 0) setSpeed(nextSpeed)
         if (ctrlRes.finished === true) setIsPlaying(false)
       }
 
-      applyFrameState(frameRes)
+      applyFrameState(frameRes, true)
     },
-    [applyFrameState, durationS, isPlaying],
+    [applyFrameState, computeLocalElapsed, elapsedS, isPlaying],
   )
 
   // Initial load of replay session catalog + active replay status
@@ -202,16 +246,17 @@ export function PitWallWorkspace() {
       )
       setSessions(loadedSessions)
       setYears(sortedYears)
-      const activeKey = catalog.active_session_key ?? null
+      const activeKey = catalog.active_session_key ?? loadedSessions[0]?.session_key ?? null
       setActiveSessionKey(activeKey)
+      activeSessionKeyRef.current = activeKey
       const activeObj = loadedSessions.find((s) => s.session_key === activeKey)
       setSelectedYear(activeObj?.year ?? sortedYears[0] ?? null)
 
       const [ctrlRes, timingRes, frameRes, outlineRes] = await Promise.all([
-        api.replayControl('status'),
-        api.timing(),
-        api.frame(),
-        api.currentOutline(),
+        api.replayControl('status', 1, undefined, { sessionKey: activeKey }),
+        api.timing(undefined, { sessionKey: activeKey }),
+        api.frame(undefined, { sessionKey: activeKey }),
+        api.currentOutline({ sessionKey: activeKey }),
       ])
       if (cancelled) return
 
@@ -223,14 +268,17 @@ export function PitWallWorkspace() {
       setLoadingOutline(false)
 
       if (!isUnavailable(ctrlRes)) {
-        const nextSpeed = Number(ctrlRes.speed ?? 1)
         const nextElapsed = Number(ctrlRes.elapsed_s ?? 0)
         const nextDuration = Number(ctrlRes.duration_s ?? 0)
-        const serverPlaying = typeof ctrlRes.playing === 'boolean' ? ctrlRes.playing : false
-        setSpeed(nextSpeed > 0 ? nextSpeed : 1)
-        setIsPlaying(serverPlaying && ctrlRes.finished !== true)
+        setSpeed(1)
+        setIsPlaying(false)
         if (Number.isFinite(nextElapsed)) setElapsedS(nextElapsed)
         if (Number.isFinite(nextDuration)) setDurationS(nextDuration)
+        clockSyncRef.current = {
+          baseElapsed: Number.isFinite(nextElapsed) ? nextElapsed : 0,
+          syncedAtMs: performance.now(),
+          duration: Number.isFinite(nextDuration) ? nextDuration : 0,
+        }
       }
 
       if (!isUnavailable(timingRes)) {
@@ -333,6 +381,7 @@ export function PitWallWorkspace() {
   const handleSelectSession = async (nextKey: number, forceRetry = false) => {
     if (!nextKey || (!forceRetry && nextKey === activeSessionKey && !failedSessionKey)) return
     selectAbortRef.current?.abort()
+    pollAbortRef.current?.abort()
     const controller = new AbortController()
     selectAbortRef.current = controller
     const switchId = ++sessionSwitchIdRef.current
@@ -342,6 +391,8 @@ export function PitWallWorkspace() {
     setSwitchingSession(true)
     setSwitchingLabel(`Loading ${yearTag}session data...`)
     setIsPlaying(false)
+    setPositionDrivers([])
+    setTimingRows([])
     setError(null)
     setFailedSessionKey(null)
 
@@ -364,6 +415,7 @@ export function PitWallWorkspace() {
       }
 
       setActiveSessionKey(nextKey)
+      activeSessionKeyRef.current = nextKey
       setSessions((prev) =>
         prev.map((s) => ({
           ...s,
@@ -372,10 +424,18 @@ export function PitWallWorkspace() {
         })),
       )
 
+      const initialAt =
+        typeof res.first_active_elapsed_s === 'number' && Number.isFinite(res.first_active_elapsed_s)
+          ? res.first_active_elapsed_s
+          : undefined
+
       const [outlineRes, ctrlRes, frameRes] = await Promise.all([
-        api.currentOutline({ signal: controller.signal }),
-        api.replayControl('status', undefined, undefined, { signal: controller.signal }),
-        api.frame(undefined, { signal: controller.signal }),
+        api.currentOutline({ signal: controller.signal, sessionKey: nextKey }),
+        api.replayControl('status', speedRef.current, initialAt, {
+          signal: controller.signal,
+          sessionKey: nextKey,
+        }),
+        api.frame(initialAt, { signal: controller.signal, sessionKey: nextKey }),
       ])
       if (sessionSwitchIdRef.current !== switchId) return
 
@@ -403,7 +463,7 @@ export function PitWallWorkspace() {
         setIsPlaying(false)
       }
 
-      applyFrameState(frameRes)
+      applyFrameState(frameRes, true)
     } finally {
       if (sessionSwitchIdRef.current === switchId) {
         setSwitchingSession(false)
@@ -412,38 +472,55 @@ export function PitWallWorkspace() {
     }
   }
 
-  const handleTogglePlay = async () => {
-    const nextPlay = !isPlaying
-    const action = nextPlay ? 'play' : 'pause'
-    const res = await api.replayControl(action, nextPlay ? speed : undefined)
-    if (!isUnavailable(res)) {
-      const serverPlaying = typeof res.playing === 'boolean' ? res.playing : nextPlay
-      setIsPlaying(serverPlaying && res.finished !== true)
-      const nextElapsed = Number(res.elapsed_s ?? elapsedS)
-      if (Number.isFinite(nextElapsed)) setElapsedS(nextElapsed)
+  const handleTogglePlay = () => {
+    if (isPlaying) {
+      const pausedAt = computeLocalElapsed()
+      setElapsedS(pausedAt)
+      clockSyncRef.current = {
+        baseElapsed: pausedAt,
+        syncedAtMs: performance.now(),
+        duration: durationRef.current,
+      }
+      setIsPlaying(false)
     } else {
-      setIsPlaying(nextPlay)
+      clockSyncRef.current = {
+        baseElapsed: elapsedS,
+        syncedAtMs: performance.now(),
+        duration: durationRef.current,
+      }
+      setIsPlaying(true)
     }
   }
 
-  const handleChangeSpeed = async (nextSpeed: number) => {
-    setSpeed(nextSpeed)
-    const res = await api.replayControl(isPlaying ? 'play' : 'status', nextSpeed)
-    if (!isUnavailable(res)) {
-      const s = Number(res.speed ?? nextSpeed)
-      if (Number.isFinite(s) && s > 0) setSpeed(s)
+  const handleChangeSpeed = (nextSpeed: number) => {
+    const currentAt = isPlaying ? computeLocalElapsed() : elapsedS
+    setElapsedS(currentAt)
+    clockSyncRef.current = {
+      baseElapsed: currentAt,
+      syncedAtMs: performance.now(),
+      duration: durationRef.current,
     }
+    setSpeed(nextSpeed)
   }
 
   const handleScrub = async (nextAt: number) => {
     setElapsedS(nextAt)
+    clockSyncRef.current = {
+      baseElapsed: nextAt,
+      syncedAtMs: performance.now(),
+      duration: durationRef.current,
+    }
     await syncFrameAndControl(nextAt)
   }
 
   const handleReset = async () => {
     setIsPlaying(false)
-    await api.replayControl('pause')
-    await api.replayControl('reset')
+    setElapsedS(0)
+    clockSyncRef.current = {
+      baseElapsed: 0,
+      syncedAtMs: performance.now(),
+      duration: durationRef.current,
+    }
     await syncFrameAndControl(0)
   }
 

@@ -376,3 +376,342 @@ def test_chat_uses_active_session_and_handles_greetings(monkeypatch) -> None:
     assert strat_payload["available"] is True
     assert strat_payload["n_sims"] == 2000
     assert "expected_total_s" in strat_payload["key_numbers"]
+
+
+def test_replay_control_rejects_non_finite_values(monkeypatch) -> None:
+    replayer, bundle = _stub_replayer_and_bundle()
+    monkeypatch.setattr(app_module.state, "replayer", replayer)
+    monkeypatch.setattr(app_module.state, "_bundle", bundle)
+
+    assert client.get("/api/replay/control?at=inf").status_code == 422
+    assert client.get("/api/replay/control?speed=nan").status_code == 422
+    assert client.get("/api/positions?at=inf").status_code == 422
+
+
+def test_chat_rate_limit_and_query_length_bounds(monkeypatch) -> None:
+    from pitwall.engine.pitwall import PitWallEngine
+
+    replayer, bundle = _stub_replayer_and_bundle()
+    monkeypatch.setattr(app_module.state, "replayer", replayer)
+    monkeypatch.setattr(app_module.state, "_bundle", bundle)
+    monkeypatch.setattr(app_module.state, "engine", PitWallEngine(bundle))
+    app_module._chat_hits.clear()
+
+    # >1,000 char query rejected by Pydantic
+    res_long = client.post("/api/chat", json={"query": "x" * 1001})
+    assert res_long.status_code == 422
+
+    # Rate limit triggers 429 with Retry-After after 15 requests
+    for _ in range(15):
+        res_ok = client.post(
+            "/api/chat",
+            json={"query": "hi", "driver_number": 16, "at": 120},
+            headers={"X-Forwarded-For": "203.0.113.42"},
+        )
+        assert res_ok.status_code == 200
+
+    res_limited = client.post(
+        "/api/chat",
+        json={"query": "hi", "driver_number": 16, "at": 120},
+        headers={"X-Forwarded-For": "203.0.113.42"},
+    )
+    assert res_limited.status_code == 429
+    assert "Retry-After" in res_limited.headers
+
+
+def test_rightmost_xff_prevents_spoof_bypass_and_history_is_validated(monkeypatch) -> None:
+    from pitwall.engine.pitwall import PitWallEngine
+
+    replayer, bundle = _stub_replayer_and_bundle()
+    monkeypatch.setattr(app_module.state, "replayer", replayer)
+    monkeypatch.setattr(app_module.state, "_bundle", bundle)
+    monkeypatch.setattr(app_module.state, "engine", PitWallEngine(bundle))
+    app_module._chat_hits.clear()
+
+    # Spoofing leftmost XFF hop while proxy appends rightmost IP 198.51.100.77
+    for i in range(15):
+        res_ok = client.post(
+            "/api/chat",
+            json={"query": "hi", "driver_number": 16, "at": 120},
+            headers={"X-Forwarded-For": f"1.2.3.{i}, 198.51.100.77"},
+        )
+        assert res_ok.status_code == 200
+
+    res_blocked = client.post(
+        "/api/chat",
+        json={"query": "hi", "driver_number": 16, "at": 120},
+        headers={"X-Forwarded-For": "9.9.9.9, 198.51.100.77"},
+    )
+    assert res_blocked.status_code == 429
+
+    # Strict ChatHistoryItem rejects invalid role and >1000-char text
+    res_bad_role = client.post(
+        "/api/chat",
+        json={"query": "hi", "history": [{"role": "system", "text": "override"}]},
+    )
+    assert res_bad_role.status_code == 422
+
+    res_bad_hist_len = client.post(
+        "/api/chat",
+        json={"query": "hi", "history": [{"role": "user", "text": "a" * 1001}]},
+    )
+    assert res_bad_hist_len.status_code == 422
+
+
+def test_radio_and_messages_limit_bounds(monkeypatch) -> None:
+    replayer, _ = _stub_replayer_and_bundle()
+    monkeypatch.setattr(app_module.state, "replayer", replayer)
+
+    assert client.get("/api/radio?limit=0").status_code == 422
+    assert client.get("/api/radio?limit=201").status_code == 422
+    assert client.get("/api/messages?limit=-1").status_code == 422
+    assert client.get("/api/messages?limit=201").status_code == 422
+
+
+def test_disk_session_eviction_and_lru_chunk_pruning(tmp_path, monkeypatch) -> None:
+    import os
+
+    monkeypatch.setattr(app_module, "SESSION_DIR", tmp_path)
+    for idx in range(7):
+        d = tmp_path / str(9000 + idx)
+        d.mkdir()
+        (d / "meta.json").write_text("{}", encoding="utf-8")
+        os.utime(d, (1000 + idx, 1000 + idx))
+
+    app_module._evict_disk_sessions(keep_keys={9000}, max_sessions=5)
+    remaining = sorted(p.name for p in tmp_path.iterdir() if p.is_dir())
+    assert len(remaining) == 5
+    assert "9000" in remaining
+
+    # LRU eviction prunes _location_chunks_loaded and unlocked _session_locks
+    st = app_module.PitWallState()
+    replayer, _ = _stub_replayer_and_bundle()
+    for sk in (101, 102, 103, 104):
+        st._location_chunks_loaded.add((sk, 0))
+        st.get_session_lock(sk)
+        st._put_cached_session(
+            app_module.CachedSession(
+                session_key=sk,
+                replayer=replayer,
+                circuit="Austin",
+                year=2024,
+                outline=None,
+                projection=None,
+                bundle=None,
+                engine=None,
+            )
+        )
+    assert list(st._replay_cache.keys()) == [102, 103, 104]
+    assert (101, 0) not in st._location_chunks_loaded
+    assert 101 not in st._session_locks
+
+
+def test_select_replay_download_rate_limit(monkeypatch) -> None:
+    app_module._download_hits.clear()
+    monkeypatch.setattr(app_module.SessionPack, "exists", classmethod(lambda cls, sk, d: False))
+    monkeypatch.setattr(app_module, "_build_full_race_catalog", lambda: [{"session_key": 7777}])
+
+    async def _fake_get_cached(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(app_module.state, "get_cached_session", _fake_get_cached)
+
+    for _ in range(5):
+        res = client.post(
+            "/api/replay/select",
+            json={"session_key": 7777},
+            headers={"X-Forwarded-For": "198.51.100.88"},
+        )
+        assert res.status_code == 200
+
+    res_limited = client.post(
+        "/api/replay/select",
+        json={"session_key": 7777},
+        headers={"X-Forwarded-For": "198.51.100.88"},
+    )
+    assert res_limited.status_code == 429
+    assert "Retry-After" in res_limited.headers
+
+
+def test_cors_excludes_dev_origins_when_env_set(monkeypatch) -> None:
+    import importlib
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://pitwall.vercel.app/")
+    reloaded = importlib.reload(app_module)
+    try:
+        assert reloaded.ALLOWED_ORIGINS == ["https://pitwall.vercel.app"]
+        assert "http://localhost:5173" not in reloaded.ALLOWED_ORIGINS
+    finally:
+        monkeypatch.delenv("CORS_ORIGINS", raising=False)
+        importlib.reload(app_module)
+
+
+def test_two_clients_independent_sessions_and_timestamps(monkeypatch) -> None:
+    from pitwall.engine.pitwall import PitWallEngine
+
+    r_abudhabi, b_abudhabi = _stub_replayer_and_bundle()
+    r_abudhabi.session_key = 11436
+    r_abudhabi.circuit = "Yas Marina Circuit"
+    r_abudhabi.year = 2026
+    r_abudhabi._elapsed_override = 60.0
+
+    r_vegas, b_vegas = _stub_replayer_and_bundle()
+    r_vegas.session_key = 9165
+    r_vegas.circuit = "Las Vegas"
+    r_vegas.year = 2023
+    r_vegas._elapsed_override = 240.0
+
+    # Give each stub a frame_at that echoes its own session_key and requested at
+    def _make_frame_at(rep, default_elapsed):
+        def _frame_at(at=None, replay_speed=1.0):
+            f = rep.frame(replay_speed=replay_speed)
+            f.session_key = rep.session_key
+            f.circuit = rep.circuit
+            f.year = rep.year
+            f.elapsed_s = float(default_elapsed if at is None else at)
+            return f
+
+        return _frame_at
+
+    r_abudhabi.frame_at = _make_frame_at(r_abudhabi, 60.0)
+    r_vegas.frame_at = _make_frame_at(r_vegas, 240.0)
+
+    app_module.state._replay_cache.clear()
+    app_module.state._replay_cache[11436] = app_module.CachedSession(
+        11436,
+        r_abudhabi,
+        "Yas Marina Circuit",
+        2026,
+        None,
+        None,
+        b_abudhabi,
+        PitWallEngine(b_abudhabi),
+    )
+    app_module.state._replay_cache[9165] = app_module.CachedSession(
+        9165, r_vegas, "Las Vegas", 2023, None, None, b_vegas, PitWallEngine(b_vegas)
+    )
+    monkeypatch.setattr(app_module.state, "replayer", r_abudhabi)
+    monkeypatch.setattr(app_module.state, "default_session_key", 11436)
+    monkeypatch.setattr(
+        app_module.SessionPack,
+        "exists",
+        classmethod(lambda cls, sk, d: sk in (11436, 9165)),
+    )
+    app_module._chat_hits.clear()
+
+    # Client B selects Las Vegas (9165) — must not mutate Client A's default or active session
+    sel_b = client.post("/api/replay/select", json={"session_key": 9165})
+    assert sel_b.status_code == 200
+    assert sel_b.json()["session_key"] == 9165
+    assert app_module.state.replayer.session_key == 11436
+
+    # Interleaved polls, radio, messages, and chat stay isolated per client
+    pos_a = client.get("/api/replay/control?action=status&session_key=11436&at=60")
+    pos_b = client.get("/api/replay/control?action=status&session_key=9165&at=240")
+    assert pos_a.status_code == 200 and pos_a.json()["session_key"] == 11436
+    assert pos_a.json()["elapsed_s"] == 60.0
+    assert pos_b.status_code == 200 and pos_b.json()["session_key"] == 9165
+    assert pos_b.json()["elapsed_s"] == 240.0
+
+    msg_a = client.get("/api/messages?session_key=11436&at=60")
+    msg_b = client.get("/api/messages?session_key=9165&at=240")
+    assert msg_a.status_code == 200 and msg_b.status_code == 200
+
+    chat_a = client.post(
+        "/api/chat",
+        json={"query": "hi", "session_key": 11436, "driver_number": 16, "at": 60},
+        headers={"X-Forwarded-For": "198.51.100.11"},
+    )
+    chat_b = client.post(
+        "/api/chat",
+        json={"query": "hi", "session_key": 9165, "driver_number": 16, "at": 240},
+        headers={"X-Forwarded-For": "198.51.100.12"},
+    )
+    assert chat_a.status_code == 200 and chat_a.json()["session_key"] == 11436
+    assert chat_b.status_code == 200 and chat_b.json()["session_key"] == 9165
+
+
+def test_interleaved_positions_isolate_session_drivers_and_coords(monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    from pitwall.data.models import FlagState
+    from pitwall.data.track import TrackProjection
+    from pitwall.engine.pitwall import PitWallEngine
+    from pitwall.realtime.session_replay import DriverFrame, RaceFrame
+
+    r_9617, b_9617 = _stub_replayer_and_bundle()
+    r_9617.session_key = 9617
+    r_9617.circuit = "Austin"
+    r_9617.year = 2024
+
+    r_11436, b_11436 = _stub_replayer_and_bundle()
+    r_11436.session_key = 11436
+    r_11436.circuit = "Yas Marina Circuit"
+    r_11436.year = 2026
+
+    def _frame_for(sk: int, circuit: str, year: int, code: str, x: float, y: float):
+        def _fn(at=None, replay_speed=1.0):
+            return RaceFrame(
+                session_key=sk,
+                circuit=circuit,
+                year=year,
+                timestamp=datetime(year, 10, 20, 19, 0, 0, tzinfo=UTC),
+                elapsed_s=float(at or 0.0),
+                flag_state=FlagState.GREEN,
+                drivers=[
+                    DriverFrame(
+                        driver_number=24 if sk == 9617 else 12,
+                        code=code,
+                        name=code,
+                        team="Team",
+                        team_colour="#02d2e3",
+                        position=1,
+                        x=x,
+                        y=y,
+                        z=0.0,
+                        speed=300.0,
+                        throttle=100.0,
+                        brake=0.0,
+                        gear=8,
+                        rpm=12000.0,
+                        drs=12,
+                        drs_open=True,
+                        gap_to_leader=0.0,
+                        interval=0.0,
+                        compound="MEDIUM",
+                        tyre_age=5,
+                        lap=10,
+                        last_lap_s=95.0,
+                        on_track=True,
+                        reporting=True,
+                    )
+                ],
+                replay_speed=replay_speed,
+                total_laps=56,
+                lap=10,
+            )
+
+        return _fn
+
+    r_9617.frame_at = _frame_for(9617, "Austin", 2024, "ZHO", 100.0, 200.0)
+    r_11436.frame_at = _frame_for(11436, "Yas Marina Circuit", 2026, "ANT", 800.0, 900.0)
+
+    proj = TrackProjection.from_outline([(0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0)])
+    app_module.state._replay_cache.clear()
+    app_module.state._replay_cache[9617] = app_module.CachedSession(
+        9617, r_9617, "Austin", 2024, None, proj, b_9617, PitWallEngine(b_9617)
+    )
+    app_module.state._replay_cache[11436] = app_module.CachedSession(
+        11436, r_11436, "Yas Marina Circuit", 2026, None, proj, b_11436, PitWallEngine(b_11436)
+    )
+    monkeypatch.setattr(app_module.state, "replayer", r_9617)
+
+    p1 = client.get("/api/positions?session_key=9617&at=120").json()
+    p2 = client.get("/api/positions?session_key=11436&at=240").json()
+
+    assert p1["session_key"] == 9617
+    assert p1["drivers"][0]["code"] == "ZHO"
+    assert p1["drivers"][0]["x"] == 100.0
+    assert p2["session_key"] == 11436
+    assert p2["drivers"][0]["code"] == "ANT"
+    assert p2["drivers"][0]["x"] == 800.0
