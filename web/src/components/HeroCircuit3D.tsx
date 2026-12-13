@@ -335,30 +335,43 @@ export function HeroCircuit3D({
         keyLight.position.set(1.8, 2.5, 3.2)
         scene.add(keyLight)
 
-        const isFerrariTheme = () =>
-          typeof document !== 'undefined' &&
-          document.documentElement.dataset.theme === 'ferrari'
+        const getActiveTheme = () =>
+          typeof document !== 'undefined'
+            ? document.documentElement.dataset.theme ?? 'default'
+            : 'default'
 
-        const themePalette = (ferrari: boolean) =>
-          ferrari
-            ? {
-                rim: 0x2a4c9e,
-                top: 0x8b011a,
-                side: 0x2a4c9e,
-                sideEmissive: 0x1b3470,
-                shadow: 0x2a4c9e,
-                marker: 0xf6bb02,
-              }
-            : {
-                rim: 0x02d2e3,
-                top: 0x090a0b,
-                side: 0x02d2e3,
-                sideEmissive: 0x014e57,
-                shadow: 0x090a0b,
-                marker: 0x02d2e3,
-              }
+        const themePalette = (theme: string) => {
+          if (theme === 'redbull-rb18') {
+            return {
+              rim: 0xffc906,
+              top: 0x182957,
+              side: 0xcc1e4a,
+              sideEmissive: 0x6b0e26,
+              shadow: 0x0a1128,
+              marker: 0xffc906,
+            }
+          }
+          if (theme === 'ferrari') {
+            return {
+              rim: 0x2a4c9e,
+              top: 0x8b011a,
+              side: 0x2a4c9e,
+              sideEmissive: 0x1b3470,
+              shadow: 0x2a4c9e,
+              marker: 0xf6bb02,
+            }
+          }
+          return {
+            rim: 0x02d2e3,
+            top: 0x090a0b,
+            side: 0x02d2e3,
+            sideEmissive: 0x014e57,
+            shadow: 0x090a0b,
+            marker: 0x02d2e3,
+          }
+        }
 
-        let pal = themePalette(isFerrariTheme())
+        let pal = themePalette(getActiveTheme())
 
         const cyanRim = new THREE.DirectionalLight(pal.rim, 1.15)
         cyanRim.position.set(-2.2, -1.6, 1.4)
@@ -415,7 +428,7 @@ export function HeroCircuit3D({
         trackGroup.add(sfMarker)
 
         const themeObserver = new MutationObserver(() => {
-          pal = themePalette(isFerrariTheme())
+          pal = themePalette(getActiveTheme())
           cyanRim.color.setHex(pal.rim)
           topMat.color.setHex(pal.top)
           sideMat.color.setHex(pal.side)

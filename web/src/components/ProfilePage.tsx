@@ -220,7 +220,7 @@ export function ProfilePage({ onNavigate }: { onNavigate: (view: AppView) => voi
           </div>
 
           {errorMsg && (
-            <div className="border-l-2 border-[#e10600] bg-[#1a0e10] px-3 py-2 text-xs text-[#fca5a5]">
+            <div className="border-l-2 border-[#CC1E4A] bg-[#182957] px-3 py-2 text-xs text-[#F4F7FC]">
               {errorMsg}
             </div>
           )}
