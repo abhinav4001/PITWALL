@@ -344,9 +344,9 @@ export function HeroCircuit3D({
           if (theme === 'redbull-rb18') {
             return {
               rim: 0xffc906,
-              top: 0x182957,
+              top: 0xf4f7fc,
               side: 0xcc1e4a,
-              sideEmissive: 0x6b0e26,
+              sideEmissive: 0x7a102b,
               shadow: 0x0a1128,
               marker: 0xffc906,
             }
