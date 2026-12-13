@@ -17,18 +17,20 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import os
 import time
+from collections import defaultdict, deque
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from pitwall.api.telemetry import router as telemetry_router
 from pitwall.api.telemetry import set_client_provider as set_telemetry_client_provider
@@ -576,16 +578,37 @@ class PitWallState:
 
 state = PitWallState()
 
+_CHAT_RATE_LIMIT = 15
+_CHAT_RATE_WINDOW_S = 60.0
+_chat_hits: dict[str, deque[float]] = defaultdict(deque)
+_switch_lock = asyncio.Lock()
+_RACE_WEEK_SYNC_COOLDOWN_S = 60.0
+_last_race_week_sync_mono: float = 0.0
+
+
+def _check_chat_rate_limit(client_ip: str) -> None:
+    """Enforce a per-IP sliding-window rate limit on AI chat requests."""
+    now = time.monotonic()
+    hits = _chat_hits[client_ip]
+    while hits and now - hits[0] > _CHAT_RATE_WINDOW_S:
+        hits.popleft()
+    if len(hits) >= _CHAT_RATE_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many chat requests. Please wait a minute before trying again.",
+        )
+    hits.append(now)
+
 
 # ----------------------------------------------------------------------
 # models
 # ----------------------------------------------------------------------
 class ChatRequest(BaseModel):
     session_key: int | None = None
-    query: str
+    query: str = Field(..., min_length=1, max_length=1000)
     driver_number: int | None = None
     at: float | None = None
-    history: list[dict[str, str]] | None = None
+    history: list[dict[str, str]] | None = Field(default=None, max_length=20)
 
 
 class SelectReplayRequest(BaseModel):
@@ -741,6 +764,8 @@ async def circuit_outline(circuit_name: str, year: int | None = None) -> dict[st
     ``circuit_key`` for the season, so a new race weekend needs no manual
     change.  The result is cached on disk after the first build.
     """
+    if ".." in circuit_name or "/" in circuit_name or "\\" in circuit_name:
+        raise HTTPException(status_code=400, detail="Invalid circuit name")
     circuit = circuit_name.strip().title()
     target_year = year or (state.year if circuit == state.circuit else 2024)
 
@@ -998,7 +1023,18 @@ async def race_week_current() -> dict[str, Any]:
 
 @app.post("/api/race-week/sync")
 async def race_week_sync_trigger() -> dict[str, Any]:
-    """Manually trigger a race-week calendar & track layout sync."""
+    """Manually trigger a race-week calendar & track layout sync (60s cooldown)."""
+    global _last_race_week_sync_mono
+    now = time.monotonic()
+    if (
+        _last_race_week_sync_mono > 0
+        and now - _last_race_week_sync_mono < _RACE_WEEK_SYNC_COOLDOWN_S
+    ):
+        cached = state.race_week_sync.load_cached_snapshot()
+        if cached is not None:
+            return cached
+        raise HTTPException(status_code=429, detail="Sync cooldown active. Try again shortly.")
+    _last_race_week_sync_mono = now
     return await state.race_week_sync.sync(state.jolpica, state.client)
 
 
@@ -1388,11 +1424,15 @@ async def replay_control(
             state.advance_clock_if_playing()
 
         if speed is not None:
+            if not math.isfinite(speed):
+                raise HTTPException(status_code=422, detail="Invalid speed value")
             state.replay_speed = max(0.0, min(speed, 60.0))
             if state.replay_speed == 0.0:
                 state.playing = False
                 state._last_tick_mono = None
         if at is not None:
+            if not math.isfinite(at):
+                raise HTTPException(status_code=422, detail="Invalid seek timestamp")
             state.replayer.seek(at)
             if state.playing:
                 state._last_tick_mono = time.monotonic()
@@ -1637,30 +1677,39 @@ async def list_replay_sessions(year: int | None = None) -> dict[str, Any]:
 async def select_replay(req: SelectReplayRequest) -> dict[str, Any]:
     """Switch the pit wall replay to a specific Grand Prix race."""
     session_key = req.session_key
-    # Check if cached locally
-    if SessionPack.exists(session_key, SESSION_DIR):
-        success = await state._load_replay(session_key)
+    allowed_keys = {
+        int(r["session_key"])
+        for r in _build_full_race_catalog()
+        if r.get("session_key") is not None
+    }
+    is_cached = SessionPack.exists(session_key, SESSION_DIR)
+    if not is_cached and session_key not in allowed_keys:
+        raise HTTPException(status_code=400, detail="Unsupported replay session_key")
+
+    async with _switch_lock:
+        if SessionPack.exists(session_key, SESSION_DIR):
+            success = await state._load_replay(session_key)
+            if success:
+                logger.info("switched to cached session %s", session_key)
+                return {
+                    "available": True,
+                    "switched": True,
+                    "session_key": session_key,
+                    "circuit": state.circuit,
+                    "year": state.year,
+                    "message": f"Loaded {state.circuit} {state.year} replay",
+                }
+        # Download and switch if not yet cached
+        success = await state._switch_replay(session_key)
         if success:
-            logger.info("switched to cached session %s", session_key)
             return {
                 "available": True,
                 "switched": True,
                 "session_key": session_key,
                 "circuit": state.circuit,
                 "year": state.year,
-                "message": f"Loaded {state.circuit} {state.year} replay",
+                "message": f"Downloaded and loaded {state.circuit} {state.year} replay",
             }
-    # Download and switch if not yet cached
-    success = await state._switch_replay(session_key)
-    if success:
-        return {
-            "available": True,
-            "switched": True,
-            "session_key": session_key,
-            "circuit": state.circuit,
-            "year": state.year,
-            "message": f"Downloaded and loaded {state.circuit} {state.year} replay",
-        }
     return _unavailable(
         "replay_load_failed",
         session_key=session_key,
@@ -1856,13 +1905,16 @@ async def messages(limit: int = 12) -> dict[str, Any]:
 
 
 @app.post("/api/chat")
-async def chat(req: ChatRequest) -> dict[str, Any]:
+async def chat(request: Request, req: ChatRequest) -> dict[str, Any]:
     """Strategy chat.
 
     Uses the Gemini AI Race Engineer when GEMINI_API_KEY is configured, with
     bounded tool calls into the simulation engine. Falls back cleanly to the
     deterministic strategy responder when unconfigured or on upstream failure.
     """
+    client_ip = request.client.host if request.client else "unknown"
+    _check_chat_rate_limit(client_ip)
+
     from pitwall.ai.race_engineer import run_race_engineer_chat
     from pitwall.api.strategy import answer_question
 

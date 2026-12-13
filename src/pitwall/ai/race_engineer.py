@@ -717,7 +717,7 @@ def _build_contents(
         for entry in history[-MAX_HISTORY_MESSAGES:]:
             if not isinstance(entry, dict):
                 continue
-            text = str(entry.get("text") or entry.get("content") or "").strip()
+            text = str(entry.get("text") or entry.get("content") or "").strip()[:1000]
             if not text:
                 continue
             raw_role = str(entry.get("role") or "user").lower()

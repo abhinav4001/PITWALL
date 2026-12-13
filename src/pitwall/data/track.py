@@ -389,7 +389,13 @@ DEFAULT_OUTLINE_DIR = _PROJECT_ROOT / "data" / "track_outlines"
 
 
 def outline_path(directory: str | Path, circuit: str, year: int) -> Path:
-    return Path(directory) / f"{circuit.lower()}_{year}.json"
+    if ".." in circuit or "/" in circuit or "\\" in circuit:
+        raise ValueError(f"Invalid circuit name: {circuit!r}")
+    base = Path(directory).resolve()
+    target = (base / f"{circuit.lower()}_{year}.json").resolve()
+    if not target.is_relative_to(base):
+        raise ValueError(f"Circuit outline path escapes base directory: {circuit!r}")
+    return target
 
 
 def save_outline(outline: Outline, directory: str | Path = DEFAULT_OUTLINE_DIR) -> Path:

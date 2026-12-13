@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import bisect
 import logging
+import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -745,6 +746,8 @@ class SessionReplayer:
 
     # ------------------------------------------------------------------
     def seek(self, elapsed_s: float) -> None:
+        if not math.isfinite(elapsed_s):
+            return
         self.clock.position_ns = int(
             self.clock.start_ns + max(0.0, elapsed_s) * 1e9
         )
@@ -946,6 +949,9 @@ class SessionReplayer:
                 order = np.argsort(merged_t, kind="mergesort")
                 merged_t = merged_t[order]
                 _, unique_idx = np.unique(merged_t, return_index=True)
+                max_pts = 60_000
+                if len(unique_idx) > max_pts:
+                    unique_idx = unique_idx[-max_pts:]
                 self._location[number] = _Series(
                     merged_t[unique_idx],
                     {
