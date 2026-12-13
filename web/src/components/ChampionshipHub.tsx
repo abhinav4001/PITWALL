@@ -15,7 +15,7 @@ import { ContourBackdrop } from './ui/ContourBackdrop'
 import { IconTrophy } from './ui/Icons'
 import { ErrorState, Skeleton } from './ui/Primitives'
 
-type StandingsTab = 'drivers' | 'constructors' | 'split'
+type StandingsTab = 'drivers' | 'constructors'
 
 function matchesFavDriver(fav: string | null | undefined, code: string, name: string): boolean {
   const f = fav?.trim().toLowerCase()
@@ -628,7 +628,6 @@ export function ChampionshipHub() {
               [
                 { id: 'drivers', label: `DRIVERS (${hub.drivers.length})` },
                 { id: 'constructors', label: `CONSTRUCTORS (${hub.constructors.length})` },
-                { id: 'split', label: 'SPLIT VIEW' },
               ] as const
             ).map((opt) => (
               <ChamferButton
@@ -703,27 +702,6 @@ export function ChampionshipHub() {
             season={hub.season}
             favoriteTeam={favoriteTeam}
           />
-        )}
-        {tab === 'split' && (
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            <div className="xl:col-span-7">
-              <DriversTable
-                drivers={hub.drivers}
-                maxRemaining={hub.max_driver_points_remaining}
-                season={hub.season}
-                favoriteDriver={favoriteDriver}
-                favoriteTeam={favoriteTeam}
-              />
-            </div>
-            <div className="xl:col-span-5">
-              <ConstructorsTable
-                constructors={hub.constructors}
-                maxRemaining={hub.max_constructor_points_remaining}
-                season={hub.season}
-                favoriteTeam={favoriteTeam}
-              />
-            </div>
-          </div>
         )}
       </div>
     </div>
