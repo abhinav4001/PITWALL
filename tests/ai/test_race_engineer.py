@@ -142,6 +142,29 @@ def test_snapshot_without_session_explicitly_states_no_session() -> None:
     assert build_world_state_snapshot(_EmptyState()) == "No active session loaded."
 
 
+def test_snapshot_translates_marshal_sectors_and_formats_tyres_and_names() -> None:
+    state = _FakeState()
+    state._frame.drivers[0].name = "Max Verstappen"
+    state._frame.drivers[0].compound = "SOFT"
+    state._frame.drivers[0].tyre_age = 0
+    state._frame.drivers[1].name = "Charles Leclerc"
+    state._frame.drivers[1].compound = "MEDIUM"
+    state._frame.drivers[1].tyre_age = 3
+    state.replayer.recent_messages = lambda *_args, **_kwargs: [
+        {"date": "2024-10-20T19:10:00Z", "message": "OVERTAKE ENABLED"},
+        {"date": "2024-10-20T19:11:00Z", "message": "DOUBLE YELLOW IN TRACK SECTOR 15"},
+    ]
+
+    snap = build_world_state_snapshot(state, state._frame)
+    assert "Verstappen (#1)" in snap
+    assert "fresh Softs" in snap
+    assert "Leclerc (#16)" in snap
+    assert "3-lap-old Mediums" in snap
+    assert "OVERTAKE ENABLED" not in snap
+    assert "SECTOR 15" not in snap
+    assert "Double yellow flags in a trackside marshal zone" in snap
+
+
 def test_openf1_base_url_overrides_client_url(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -156,8 +179,8 @@ def test_openf1_base_url_overrides_client_url(
 async def test_no_gemini_key_uses_deterministic_fallback_without_network(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("PITWALL_GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("PITWALL_GEMINI_API_KEY", "")
     _clear_settings_cache()
 
     def _boom(*_args: Any, **_kwargs: Any) -> Any:
@@ -261,9 +284,13 @@ async def test_gemini_function_call_executes_local_tool_and_returns_grounded_ans
     assert tool_turn["role"] == "user"
     fn_resp = tool_turn["parts"][0]["functionResponse"]
     assert fn_resp["name"] == "simulate_pit_stop"
-    assert fn_resp["response"]["result"]["available"] is True
-    assert fn_resp["response"]["result"]["driver"] == "LEC"
-    assert fn_resp["response"]["result"]["compound"] == "HARD"
+    res_payload = fn_resp["response"]["result"]
+    assert res_payload["available"] is True
+    assert res_payload["driver"] == "LEC"
+    assert res_payload["compound"] == "HARD"
+    assert "expected_total_s" not in res_payload
+    assert res_payload["new_stint_window"] == "Laps 16-56"
+    assert "time_delta_summary" in res_payload
 
 
 def test_chat_endpoint_falls_back_cleanly_on_gemini_timeout(

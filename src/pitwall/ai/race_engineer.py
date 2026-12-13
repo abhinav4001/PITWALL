@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -29,12 +30,30 @@ MAX_TOOL_ITERATIONS = 4
 MAX_HISTORY_MESSAGES = 8
 
 SYSTEM_INSTRUCTION = (
-    "You are a concise, sharp Formula 1 Race Engineer on the pit wall. "
+    "You are a sharp, approachable Formula 1 Race Engineer talking to a fan on the pit wall. "
     "You understand 2026 F1 regulations, undercuts, overcuts, tyre degradation, "
     "SC/VSC pit windows, and track traffic. "
-    "STRICT GROUNDING RULE: Never invent lap times, gaps, tyre ages, or rejoin "
-    "positions. Always call the appropriate tool before giving strategy numbers, "
-    "and explicitly state when data is unavailable."
+    "Speak in short, clear sentences and briefly explain strategy concepts naturally "
+    "(such as why pitting early helps undercut a rival) without dumping raw data tables. "
+    "STRICT GROUNDING RULE: Never invent lap times, gaps, tyre ages, or rejoin positions. "
+    "Always call the appropriate tool before giving strategy numbers, and explicitly state "
+    "when data is unavailable. "
+    "FORMATTING RULES: "
+    "(1) Never output raw cumulative race totals like 5943.95s; express strategy windows "
+    "and stint lengths in laps (e.g., Laps 14-20, 12 laps remaining). "
+    "(2) Format lap times as M:SS.mmm (e.g., 1:43.298). "
+    "(3) Keep pit loss, gaps, and time gained/lost in clean seconds rounded to 1 decimal "
+    "(e.g., ~21.1s pit loss, +2.4s ahead, 1.8s faster than staying out). "
+    "(4) Use full driver names (e.g., Antonelli, Hadjar, Verstappen, Norris) instead of "
+    "3-letter codes like ANT or HAD, and write 'fresh Softs' or '3-lap-old Softs' instead "
+    "of 'Softs (3L)' or 'Softs 0L'. "
+    "(5) Translate FIA marshal-sector jargon into plain language: never say bare "
+    "'Sector 14' or 'Double Yellow Sector 15' (fans think F1 only has Sectors 1-3); say "
+    "'local yellow flags on track' or 'double yellow flags in a trackside marshal zone', "
+    "and only mention 'marshal zone N' if asked. Never parrot boilerplate like "
+    "'Overtake Enabled' unless the user asks about DRS/Overtake mode. "
+    "(6) Output clean plain text with short line breaks or simple '- ' bullets only. "
+    "Never use **bold** asterisks or # markdown headers."
 )
 
 TOOL_DECLARATIONS: list[dict[str, Any]] = [
@@ -121,6 +140,64 @@ TOOL_DECLARATIONS: list[dict[str, Any]] = [
         },
     },
 ]
+
+
+def _format_lap_time(seconds: float | None) -> str | None:
+    if seconds is None:
+        return None
+    minutes = int(seconds // 60)
+    rest = seconds - minutes * 60
+    return f"{minutes}:{rest:06.3f}"
+
+
+def _format_driver_label(driver: Any) -> str:
+    full_name = (getattr(driver, "name", "") or "").strip()
+    if full_name:
+        short_name = full_name.split()[-1].title()
+    else:
+        short_name = getattr(driver, "code", None) or f"Driver #{driver.driver_number}"
+    return f"{short_name} (#{driver.driver_number})"
+
+
+def _format_tyre_phrase(compound: str | None, age: int | None) -> str:
+    if not compound:
+        return "unknown tyres"
+    comp_name = f"{compound.strip().capitalize()}s"
+    if age is None:
+        return comp_name
+    if age <= 0:
+        return f"fresh {comp_name}"
+    return f"{age}-lap-old {comp_name}"
+
+
+_BOILERPLATE_RC_RE = re.compile(
+    r"^(OVERTAKE|DRS)\s+(ENABLED|DISABLED)\b|"
+    r"^GREEN LIGHT\s*-\s*PIT EXIT OPEN\b|"
+    r"^RISK OF RAIN FOR F1 RACE IS 0\s*%",
+    re.IGNORECASE,
+)
+_MARSHAL_DOUBLE_YELLOW_RE = re.compile(
+    r"DOUBLE\s+YELLOW\s+IN\s+TRACK\s+SECTOR\s+\d+", re.IGNORECASE
+)
+_MARSHAL_YELLOW_RE = re.compile(
+    r"(?:SINGLE\s+)?YELLOW\s+IN\s+TRACK\s+SECTOR\s+\d+", re.IGNORECASE
+)
+_MARSHAL_CLEAR_RE = re.compile(
+    r"CLEAR\s+IN\s+TRACK\s+SECTOR\s+\d+", re.IGNORECASE
+)
+
+
+def _clean_race_control_text(raw: str) -> str | None:
+    text = raw.strip()
+    if not text or _BOILERPLATE_RC_RE.search(text):
+        return None
+    if _MARSHAL_DOUBLE_YELLOW_RE.search(text):
+        return "Double yellow flags in a trackside marshal zone"
+    if _MARSHAL_YELLOW_RE.search(text):
+        return "Local yellow flags in a trackside marshal zone"
+    if _MARSHAL_CLEAR_RE.search(text):
+        return "Trackside marshal zone clear"
+    return text
 
 
 def _resolve_driver(frame: Any, identifier: str | int | None) -> Any | None:
@@ -218,8 +295,7 @@ def build_world_state_snapshot(state: Any, frame: Any | None = None) -> str:
             else (f"+{d.gap_to_leader:.1f}s" if d.gap_to_leader is not None else "?")
         )
         interval = f"+{d.interval:.1f}s" if getattr(d, "interval", None) is not None else "?"
-        comp = (d.compound or "?")[0].upper()
-        age = f"{d.tyre_age}L" if d.tyre_age is not None else "?L"
+        tyre_phrase = _format_tyre_phrase(d.compound, d.tyre_age)
         pits = 0
         if callable(stint_fn):
             try:
@@ -229,8 +305,8 @@ def build_world_state_snapshot(state: Any, frame: Any | None = None) -> str:
             except Exception:  # noqa: BLE001
                 pits = 0
         lines.append(
-            f"{pos} {d.code}(#{d.driver_number}) gap={gap} int={interval} "
-            f"tyre={comp}:{age} pits={pits}"
+            f"{pos} {_format_driver_label(d)} gap={gap} int={interval} "
+            f"tyres={tyre_phrase} pits={pits}"
         )
 
     clock = getattr(replayer, "clock", None)
@@ -238,14 +314,15 @@ def build_world_state_snapshot(state: Any, frame: Any | None = None) -> str:
     if hasattr(replayer, "recent_messages"):
         try:
             msgs = (
-                replayer.recent_messages(clock.position_ns, limit=5)
+                replayer.recent_messages(clock.position_ns, limit=12)
                 if clock is not None
-                else replayer.recent_messages(limit=5)
+                else replayer.recent_messages(limit=12)
             )
-            for m in msgs[-5:]:
-                text = (m.get("message") or "").strip()
-                if text:
-                    rc_lines.append(f"- {text}")
+            for m in msgs:
+                cleaned = _clean_race_control_text(m.get("message") or "")
+                if cleaned:
+                    rc_lines.append(f"- {cleaned}")
+            rc_lines = rc_lines[-5:]
         except Exception:  # noqa: BLE001
             pass
 
@@ -372,29 +449,40 @@ def _tool_simulate_pit_stop(
             if abs(diff) <= 4.0:
                 nearby_traffic.append(
                     {
-                        "code": other.code,
+                        "driver": _format_driver_label(other),
                         "position": other.position,
-                        "delta_to_rejoin_s": round(diff, 2),
+                        "delta_to_rejoin_s": round(diff, 1),
                     }
                 )
         nearby_traffic.sort(key=lambda item: abs(item["delta_to_rejoin_s"]))
 
+    delta_rounded = round(delta_vs_stay, 1)
+    if delta_rounded < 0:
+        delta_summary = f"{abs(delta_rounded):.1f}s faster than staying out"
+    elif delta_rounded > 0:
+        delta_summary = f"{delta_rounded:.1f}s slower than staying out"
+    else:
+        delta_summary = "even with staying out"
+
     return {
         "available": True,
         "driver": drv.code,
+        "driver_label": _format_driver_label(drv),
         "driver_number": drv.driver_number,
         "current_lap": current_lap,
         "pit_lap": chosen_pit_lap,
+        "laps_remaining_after_stop": max(0, total_laps - chosen_pit_lap),
+        "new_stint_window": f"Laps {chosen_pit_lap + 1}-{total_laps}",
         "compound": target_compound,
         "projected_rejoin_position": rejoin_pos,
         "ahead_of": ahead_of,
         "behind_of": behind_of,
         "nearby_traffic": nearby_traffic[:4],
         "p_beat_rival": round(p_beat, 3) if p_beat is not None else None,
-        "rival_code": rival.code if rival is not None else None,
-        "time_delta_vs_stay_out_s": round(delta_vs_stay, 2),
-        "expected_total_s": round(expected_total_s, 2),
-        "pit_loss_s": round(pit_loss, 2),
+        "rival": _format_driver_label(rival) if rival is not None else None,
+        "time_delta_vs_stay_out_s": delta_rounded,
+        "time_delta_summary": delta_summary,
+        "pit_loss_s": round(pit_loss, 1),
         "engine_recommendation": report.recommendation,
     }
 
@@ -421,26 +509,28 @@ def _tool_get_driver_pace(state: Any, frame: Any, driver: str) -> dict[str, Any]
     if drv.lap is not None:
         lap_times = {lap: dur for lap, dur in lap_times.items() if lap <= drv.lap}
     recent_laps = [
-        {"lap": lap, "time_s": round(lap_times[lap], 3)}
+        {"lap": lap, "time": _format_lap_time(lap_times[lap])}
         for lap in sorted(lap_times)[-5:]
     ]
 
     trend_s_per_lap = None
     if len(recent_laps) >= 3:
-        first_half = sum(item["time_s"] for item in recent_laps[:2]) / 2.0
-        last_half = sum(item["time_s"] for item in recent_laps[-2:]) / 2.0
-        trend_s_per_lap = round(last_half - first_half, 3)
+        raw_vals = [lap_times[lap] for lap in sorted(lap_times)[-5:]]
+        first_half = sum(raw_vals[:2]) / 2.0
+        last_half = sum(raw_vals[-2:]) / 2.0
+        trend_s_per_lap = round(last_half - first_half, 1)
 
     return {
         "available": True,
         "driver": drv.code,
+        "driver_label": _format_driver_label(drv),
         "driver_number": drv.driver_number,
         "position": drv.position,
         "compound": drv.compound,
-        "tyre_age": drv.tyre_age,
-        "clean_median_pace_s": round(pace, 3) if pace is not None else None,
-        "last_lap_s": round(drv.last_lap_s, 3) if drv.last_lap_s is not None else None,
-        "best_lap_s": round(drv.best_lap_s, 3) if drv.best_lap_s is not None else None,
+        "tyre_age_laps": drv.tyre_age,
+        "clean_median_pace": _format_lap_time(pace),
+        "last_lap": _format_lap_time(drv.last_lap_s),
+        "best_lap": _format_lap_time(drv.best_lap_s),
         "recent_clean_laps": recent_laps,
         "recent_trend_s": trend_s_per_lap,
     }
@@ -474,12 +564,12 @@ def _tool_compare_drivers(
     )
 
     gap_s = (
-        round(float(a.gap_to_leader) - float(b.gap_to_leader), 3)
+        round(float(a.gap_to_leader) - float(b.gap_to_leader), 1)
         if a.gap_to_leader is not None and b.gap_to_leader is not None
         else None
     )
     pace_delta = (
-        round(float(pace_a) - float(pace_b), 3)
+        round(float(pace_a) - float(pace_b), 1)
         if pace_a is not None and pace_b is not None
         else None
     )
@@ -492,22 +582,22 @@ def _tool_compare_drivers(
     return {
         "available": True,
         "driver_a": {
-            "code": a.code,
+            "driver": _format_driver_label(a),
             "position": a.position,
             "compound": a.compound,
-            "tyre_age": a.tyre_age,
-            "pace_s": round(pace_a, 3) if pace_a is not None else None,
+            "tyre_age_laps": a.tyre_age,
+            "pace": _format_lap_time(pace_a),
         },
         "driver_b": {
-            "code": b.code,
+            "driver": _format_driver_label(b),
             "position": b.position,
             "compound": b.compound,
-            "tyre_age": b.tyre_age,
-            "pace_s": round(pace_b, 3) if pace_b is not None else None,
+            "tyre_age_laps": b.tyre_age,
+            "pace": _format_lap_time(pace_b),
         },
         "gap_a_minus_b_s": gap_s,
         "pace_delta_a_minus_b_s": pace_delta,
-        "tyre_age_delta_a_minus_b": tyre_age_delta,
+        "tyre_age_delta_a_minus_b_laps": tyre_age_delta,
     }
 
 
@@ -530,12 +620,15 @@ def _tool_get_recent_race_control_and_radio(
                 else replayer.recent_messages(limit=clamped_limit)
             )
             for m in raw_msgs:
+                cleaned = _clean_race_control_text(m.get("message") or "")
+                if cleaned is None:
+                    continue
                 rc_messages.append(
                     {
                         "date": m.get("date"),
                         "category": m.get("category"),
                         "flag": m.get("flag"),
-                        "message": m.get("message"),
+                        "message": cleaned,
                     }
                 )
         except Exception:  # noqa: BLE001

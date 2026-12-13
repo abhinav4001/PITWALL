@@ -73,7 +73,7 @@ export function PitWallWorkspace() {
 
   const [sessions, setSessions] = useState<ReplaySession[]>([])
   const [years, setYears] = useState<number[]>([])
-  const [selectedYear, setSelectedYear] = useState<number | 'all'>('all')
+  const [selectedYear, setSelectedYear] = useState<number | null>(null)
   const [activeSessionKey, setActiveSessionKey] = useState<number | null>(null)
 
   const [loadingInit, setLoadingInit] = useState(true)
@@ -196,9 +196,16 @@ export function PitWallWorkspace() {
         setLoadingInit(false)
         return
       }
-      setSessions(catalog.sessions ?? [])
-      setYears(catalog.years ?? [])
-      setActiveSessionKey(catalog.active_session_key ?? null)
+      const loadedSessions = catalog.sessions ?? []
+      const sortedYears = [...(catalog.years ?? Array.from(new Set(loadedSessions.map((s) => s.year))))].sort(
+        (a, b) => b - a,
+      )
+      setSessions(loadedSessions)
+      setYears(sortedYears)
+      const activeKey = catalog.active_session_key ?? null
+      setActiveSessionKey(activeKey)
+      const activeObj = loadedSessions.find((s) => s.session_key === activeKey)
+      setSelectedYear(activeObj?.year ?? sortedYears[0] ?? null)
 
       const [ctrlRes, timingRes, frameRes, outlineRes] = await Promise.all([
         api.replayControl('status'),
@@ -303,8 +310,10 @@ export function PitWallWorkspace() {
   }, [isPlaying, switchingSession, speed])
 
   const filteredSessions = useMemo(() => {
-    if (selectedYear === 'all') return sessions
-    return sessions.filter((s) => s.year === selectedYear)
+    const list = selectedYear === null ? sessions : sessions.filter((s) => s.year === selectedYear)
+    return [...list].sort(
+      (a, b) => (b.date || '').localeCompare(a.date || '') || b.session_key - a.session_key,
+    )
   }, [sessions, selectedYear])
 
   const activeSession = useMemo(
@@ -486,14 +495,22 @@ export function PitWallWorkspace() {
             )}
             <select
               aria-label="Filter replay year"
-              value={String(selectedYear)}
+              value={selectedYear ?? ''}
               onChange={(e) => {
-                const v = e.target.value
-                setSelectedYear(v === 'all' ? 'all' : Number(v))
+                const nextYear = Number(e.target.value)
+                setSelectedYear(nextYear)
+                const yearRaces = sessions
+                  .filter((s) => s.year === nextYear)
+                  .sort(
+                    (a, b) =>
+                      (b.date || '').localeCompare(a.date || '') || b.session_key - a.session_key,
+                  )
+                if (yearRaces[0] && yearRaces[0].session_key !== activeSessionKey) {
+                  void handleSelectSession(yearRaces[0].session_key)
+                }
               }}
               className="h-9 px-2.5 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs font-medium uppercase tracking-[0.08em] text-[var(--foreground-on-dark)] focus:border-[var(--accent)] focus:outline-none"
             >
-              <option value="all">ALL YEARS</option>
               {years.map((y) => (
                 <option key={y} value={y}>
                   {y}
@@ -503,14 +520,18 @@ export function PitWallWorkspace() {
 
             <select
               aria-label="Select Grand Prix replay session"
-              value={activeSessionKey ?? ''}
+              value={
+                filteredSessions.some((s) => s.session_key === activeSessionKey)
+                  ? (activeSessionKey ?? '')
+                  : (filteredSessions[0]?.session_key ?? '')
+              }
               onChange={(e) => handleSelectSession(Number(e.target.value))}
               disabled={filteredSessions.length === 0}
               className="h-9 px-3 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs font-medium uppercase tracking-[0.06em] text-[var(--foreground-on-dark)] max-w-[300px] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
             >
               {filteredSessions.map((s) => (
                 <option key={s.session_key} value={s.session_key}>
-                  {s.year} · {s.meeting_name} ({s.circuit}){s.cached ? ' ●' : ' (DOWNLOAD ~30s)'}
+                  {s.meeting_name} ({s.circuit}){s.cached ? ' ●' : ' (DOWNLOAD ~30s)'}
                 </option>
               ))}
             </select>
@@ -620,7 +641,32 @@ export function PitWallWorkspace() {
         </div>
       </BracketPanel>
 
-      {/* Main Pit-Wall Grid: Live Timing Tower */}
+      {/* Live Tracking Map + Docked AI Race Engineer Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-8">
+          <ReplayTrackMap
+            outline={outline}
+            loadingOutline={loadingOutline}
+            drivers={positionDrivers.length > 0 ? positionDrivers : timingRows}
+            positionsAvailable={positionsAvailable}
+            selectedDriverNum={selectedDriverNum}
+            isPlaying={isPlaying}
+            onSelectDriver={setSelectedDriverNum}
+          />
+        </div>
+        <div className="lg:col-span-4 h-[420px] lg:h-[520px]">
+          <StrategyChatPanel
+            sessionKey={activeSessionKey}
+            driverNumber={selectedDriverNum}
+            driverCode={
+              sortedTiming.find((d) => d.driver_number === selectedDriverNum)?.code
+            }
+            elapsedS={elapsedS}
+          />
+        </div>
+      </div>
+
+      {/* Main Pit-Wall Grid: Live Timing Tower + Strategy Simulator */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <BracketPanel
           variant="dark"
@@ -737,15 +783,6 @@ export function PitWallWorkspace() {
         </BracketPanel>
 
         <div className="xl:col-span-7 space-y-6">
-          <ReplayTrackMap
-            outline={outline}
-            loadingOutline={loadingOutline}
-            drivers={positionDrivers.length > 0 ? positionDrivers : timingRows}
-            positionsAvailable={positionsAvailable}
-            selectedDriverNum={selectedDriverNum}
-            isPlaying={isPlaying}
-            onSelectDriver={setSelectedDriverNum}
-          />
           <StrategySimulatorPanel
             driverNumber={selectedDriverNum}
             driverCode={
@@ -753,14 +790,6 @@ export function PitWallWorkspace() {
             }
             elapsedS={elapsedS}
             sessionKey={activeSessionKey}
-          />
-          <StrategyChatPanel
-            sessionKey={activeSessionKey}
-            driverNumber={selectedDriverNum}
-            driverCode={
-              sortedTiming.find((d) => d.driver_number === selectedDriverNum)?.code
-            }
-            elapsedS={elapsedS}
           />
         </div>
       </div>

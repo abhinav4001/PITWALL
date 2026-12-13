@@ -352,3 +352,69 @@ def test_driver_pace_works_in_early_race_laps(replayer: SessionReplayer) -> None
         {"lap_number": 1, "lap_duration": 91.25, "is_pit_out_lap": False},
     ]
     assert replayer.driver_pace(1) == pytest.approx(91.25)
+
+
+def test_lazy_location_chunk_does_not_truncate_race_duration(tmp_path: Path) -> None:
+    """A 90s lazy location chunk must not clamp clock.duration_s when laps span a full race."""
+    pack_dir = tmp_path / "99999"
+    pack_dir.mkdir(parents=True)
+    (pack_dir / "meta.json").write_text(
+        json.dumps(
+            {
+                "session_key": 99999,
+                "circuit_short_name": "Yas Marina Circuit",
+                "year": 2026,
+                "date_start": "2026-12-06T13:00:00+00:00",
+                "date_end": "2026-12-06T14:30:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (pack_dir / "drivers.json").write_text(
+        json.dumps([{"driver_number": 1, "name_acronym": "VER", "full_name": "Max Verstappen"}]),
+        encoding="utf-8",
+    )
+    (pack_dir / "laps.json").write_text(
+        json.dumps(
+            [
+                {
+                    "driver_number": 1,
+                    "lap_number": 1,
+                    "date_start": "2026-12-06T13:03:00+00:00",
+                    "lap_duration": 90.0,
+                },
+                {
+                    "driver_number": 1,
+                    "lap_number": 58,
+                    "date_start": "2026-12-06T14:28:00+00:00",
+                    "lap_duration": 90.0,
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    chunks_dir = pack_dir / "location_chunks"
+    chunks_dir.mkdir()
+    (chunks_dir / "chunk_00000.json").write_text(
+        json.dumps(
+            [
+                {"driver_number": 1, "date": "2026-12-06T13:03:00+00:00", "x": 10.0, "y": 20.0},
+                {"driver_number": 1, "date": "2026-12-06T13:04:29+00:00", "x": 15.0, "y": 25.0},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    for empty_name in (
+        "intervals.json",
+        "stints.json",
+        "position.json",
+        "race_control.json",
+        "weather.json",
+    ):
+        (pack_dir / empty_name).write_text("[]", encoding="utf-8")
+
+    from pitwall.data.session_pack import SessionPack
+
+    replayer = SessionReplayer(SessionPack.load(99999, tmp_path))
+    assert replayer.clock.duration_s > 4500.0
+    assert replayer.total_laps == 58

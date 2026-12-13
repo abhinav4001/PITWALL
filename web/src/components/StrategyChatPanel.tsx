@@ -20,6 +20,13 @@ const QUICK_PROMPTS = [
   'How is tyre degradation looking?',
 ] as const
 
+function cleanMessageText(raw: string): string {
+  return raw
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .trim()
+}
+
 function formatStatValue(key: string, value: number): string {
   if (!Number.isFinite(value)) return '—'
   if (key === 'p_beat_rival') return `${(value * 100).toFixed(0)}%`
@@ -126,8 +133,8 @@ export function StrategyChatPanel({
   }
 
   return (
-    <BracketPanel variant="dark" className="border border-[var(--border-on-dark)] p-4 sm:p-5 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <BracketPanel variant="dark" className="border border-[var(--border-on-dark)] p-4 sm:p-5 flex flex-col h-full min-h-[380px] gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div>
           <h2 className="font-display text-xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
             RACE ENGINEER CHAT
@@ -149,7 +156,7 @@ export function StrategyChatPanel({
       </div>
 
       {/* Quick-prompt chips */}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 shrink-0">
         {QUICK_PROMPTS.map((prompt) => (
           <button
             key={prompt}
@@ -167,7 +174,7 @@ export function StrategyChatPanel({
       <div
         ref={listRef}
         data-lenis-prevent
-        className="border border-[var(--border-on-dark)] bg-[var(--surface-dark)] p-3 h-64 overflow-y-auto overscroll-contain space-y-3"
+        className="border border-[var(--border-on-dark)] bg-[var(--surface-dark)] p-3 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3"
       >
         {messages.length === 0 ? (
           <div className="h-full flex items-center justify-center text-center px-4">
@@ -200,7 +207,7 @@ export function StrategyChatPanel({
                   )}
                 </div>
 
-                <p>{msg.text}</p>
+                <p className="whitespace-pre-line">{cleanMessageText(msg.text)}</p>
 
                 {msg.keyNumbers && Object.keys(msg.keyNumbers).length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-[var(--border-on-dark)]">
@@ -228,7 +235,7 @@ export function StrategyChatPanel({
       </div>
 
       {/* Input form */}
-      <form onSubmit={handleSubmit} className="flex gap-2">
+      <form onSubmit={handleSubmit} className="flex gap-2 shrink-0">
         <input
           type="text"
           value={input}

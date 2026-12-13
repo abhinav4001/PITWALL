@@ -429,8 +429,8 @@ class SessionReplayer:
                     when + int(float(duration) * 1e9) if duration else when
                 )
         end_ns = max(race_ends) if race_ends else (max(ends) if ends else start_ns)
-        if ends:
-            # Never run past the data that exists.
+        if not race_ends and ends:
+            # Without lap timing, never run past the location data that exists.
             end_ns = min(end_ns, max(ends))
         self.clock = ReplayClock(start_ns=start_ns, end_ns=end_ns)
         self.total_laps = self._max_lap()
