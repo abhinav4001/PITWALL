@@ -361,7 +361,7 @@ export function AuthPage({
               {error && (
                 <div
                   role="alert"
-                  className="border-l-2 border-[#CC1E4A] bg-[#182957] px-3 py-2 text-xs text-[#F4F7FC]"
+                  className="border-l-2 border-[#e10600] bg-[#fff5f5] px-3 py-2 text-xs text-[#b91c1c]"
                 >
                   {error}
                 </div>
