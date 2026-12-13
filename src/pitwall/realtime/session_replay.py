@@ -193,7 +193,7 @@ class ReplayClock:
         return bool(self.position_ns >= self.end_ns)
 
     def advance(self, seconds: float) -> None:
-        self.position_ns = min(self.end_ns, self.position_ns + int(seconds * 1e9))
+        self.position_ns = min(self.end_ns, self.position_ns + round(seconds * 1e9))
 
 
 @dataclass
@@ -310,14 +310,15 @@ class _Series:
         self.t = t
         self.values = values
 
-    def at(self, when_ns: int) -> dict[str, Any]:
+    def at(self, when_ns: int, replay_speed: float = 1.0) -> dict[str, Any]:
         if len(self.t) == 0:
             return {}
         index = int(np.searchsorted(self.t, when_ns, side="right")) - 1
         if index < 0:
             index = 0
-        # Do not report a sample that is implausibly far in the future or past.
-        if abs(int(self.t[index]) - when_ns) > 30_000_000_000:
+        # Scale the staleness threshold by replay speed: at 60x, 30s real = 30min race time
+        max_staleness_ns = int(30_000_000_000 * max(1.0, replay_speed))
+        if abs(int(self.t[index]) - when_ns) > max_staleness_ns:
             return {}
         return {key: value[index] for key, value in self.values.items()}
 
@@ -428,8 +429,8 @@ class SessionReplayer:
                     when + int(float(duration) * 1e9) if duration else when
                 )
         end_ns = max(race_ends) if race_ends else (max(ends) if ends else start_ns)
-        if ends:
-            # Never run past the data that exists.
+        if not race_ends and ends:
+            # Without lap timing, never run past the location data that exists.
             end_ns = min(end_ns, max(ends))
         self.clock = ReplayClock(start_ns=start_ns, end_ns=end_ns)
         self.total_laps = self._max_lap()
@@ -856,20 +857,29 @@ class SessionReplayer:
     # ------------------------------------------------------------------
     # accessors used by the pit-wall engine
     # ------------------------------------------------------------------
-    def lap_times(self, driver_number: int) -> dict[int, float]:
-        """Real lap times of a driver, keyed by lap number."""
+    def lap_times(self, driver_number: int, *, exclude_pit_out: bool = True) -> dict[int, float]:
+        """Real lap times of a driver, keyed by lap number.
+
+        By default excludes pit-out laps (which are slower and not representative
+        of racing pace).
+        """
         times: dict[int, float] = {}
         for row in self._laps.get(driver_number, []):
             lap = row.get("lap_number")
             duration = row.get("lap_duration")
             if lap is None or duration is None:
                 continue
+            if exclude_pit_out and row.get("is_pit_out_lap"):
+                continue
             times[int(lap)] = float(duration)
         return times
 
     def elapsed_race_time(self, driver_number: int, at_lap: int) -> float:
-        """Race time actually run by a driver up to (and including) a lap."""
-        times = self.lap_times(driver_number)
+        """Race time actually run by a driver up to (and including) a lap.
+
+        Excludes pit-out laps to reflect actual racing time.
+        """
+        times = self.lap_times(driver_number, exclude_pit_out=True)
         return sum(duration for lap, duration in times.items() if lap <= at_lap)
 
     def driver_pace(self, driver_number: int, at_lap: int | None = None) -> float | None:
@@ -877,11 +887,12 @@ class SessionReplayer:
 
         Projecting a driver with the circuit-wide average pace would be wrong
         by seconds per lap, so the strategy engine anchors on this instead.
+        Excludes pit-out laps. Falls back to available 1-2 laps early in race.
         """
-        times = self.lap_times(driver_number)
+        times = self.lap_times(driver_number, exclude_pit_out=True)
         if at_lap is not None:
             times = {lap: value for lap, value in times.items() if lap <= at_lap}
-        if len(times) < 3:
+        if not times:
             return None
         return float(np.median(list(times.values())))
 
@@ -929,9 +940,9 @@ class SessionReplayer:
             existing = self._location.get(number)
             if existing is not None and len(existing.t):
                 merged_t = np.concatenate([existing.t, new_t])
-                merged_x = np.concatenate([existing.columns["x"], new_x])
-                merged_y = np.concatenate([existing.columns["y"], new_y])
-                merged_z = np.concatenate([existing.columns["z"], new_z])
+                merged_x = np.concatenate([existing.values["x"], new_x])
+                merged_y = np.concatenate([existing.values["y"], new_y])
+                merged_z = np.concatenate([existing.values["z"], new_z])
                 order = np.argsort(merged_t, kind="mergesort")
                 merged_t = merged_t[order]
                 _, unique_idx = np.unique(merged_t, return_index=True)
@@ -1008,7 +1019,11 @@ class SessionReplayer:
             meta = self.drivers[number]
             location = self._location.get(number)
             position = location.position_at(when) if location else None
-            telemetry = self._car_data.get(number).at(when) if number in self._car_data else {}
+            telemetry = (
+                self._car_data.get(number).at(when, replay_speed)
+                if number in self._car_data
+                else {}
+            )
 
             lap_row = self._lap_at(number, when)
             lap = int(lap_row["lap_number"]) if lap_row else None

@@ -153,7 +153,7 @@ function RadioClipCard({
         : null
 
   return (
-    <div className="border border-[#2a2d36] bg-[#1b1d24]/70 p-3.5 flex flex-col gap-3">
+    <div className="border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)]/70 p-3.5 flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <span
@@ -166,53 +166,53 @@ function RadioClipCard({
               src={clip.headshot_url}
               alt={clip.code}
               onError={() => setImgFailed(true)}
-              className="w-8 h-8 object-cover bg-[#0e0f14] border border-[#2a2d36] shrink-0"
+              className="w-8 h-8 object-cover bg-[var(--surface-dark)] border border-[var(--border-on-dark)] shrink-0"
             />
           ) : (
             <span
-              className="w-8 h-8 flex items-center justify-center text-[11px] font-bold bg-[#0e0f14] border border-[#2a2d36] text-white shrink-0"
+              className="w-8 h-8 flex items-center justify-center text-[11px] font-bold bg-[var(--surface-dark)] border border-[var(--border-on-dark)] text-[var(--foreground-on-dark)] shrink-0"
             >
               {clip.code}
             </span>
           )}
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold uppercase tracking-[0.08em] text-white">
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[var(--foreground-on-dark)]">
                 {clip.code}
               </span>
-              <span className="text-xs text-[#b6c1c8] truncate">
+              <span className="text-xs text-[var(--foreground-on-dark-muted)] truncate">
                 {clip.full_name}
               </span>
             </div>
-            <p className="text-[11px] uppercase tracking-[0.06em] text-[rgb(255_255_255/0.45)] truncate">
+            <p className="text-[11px] uppercase tracking-[0.06em] text-[var(--foreground-on-dark-faint)] truncate">
               {clip.team_name || 'Pit Wall Radio'}
             </p>
           </div>
         </div>
 
-        <span className="text-[11px] text-[#b6c1c8] tabular-nums shrink-0">
+        <span className="text-[11px] text-[var(--foreground-on-dark-muted)] tabular-nums shrink-0">
           {formatLocalTime(clip.date)}
         </span>
       </div>
 
       {/* Audio Player Controls */}
       {!clip.recording_url ? (
-        <div className="flex items-center justify-between text-xs text-[rgb(255_255_255/0.45)] bg-[#0e0f14] px-3 py-2 border border-[#2a2d36]">
+        <div className="flex items-center justify-between text-xs text-[var(--foreground-on-dark-faint)] bg-[var(--surface-dark)] px-3 py-2 border border-[var(--border-on-dark)]">
           <span>Audio recording unavailable</span>
         </div>
       ) : hasError ? (
-        <div className="flex items-center justify-between gap-2 text-xs text-[rgb(255_255_255/0.6)] bg-[#0e0f14] px-3 py-2 border border-[#2a2d36]">
+        <div className="flex items-center justify-between gap-2 text-xs text-[var(--foreground-on-dark-muted)] bg-[var(--surface-dark)] px-3 py-2 border border-[var(--border-on-dark)]">
           <span>Audio clip unavailable</span>
           <button
             type="button"
             onClick={onTogglePlay}
-            className="text-[11px] uppercase tracking-[0.08em] text-[#02d2e3] hover:text-white cursor-pointer shrink-0"
+            className="text-[11px] uppercase tracking-[0.08em] text-[var(--accent)] hover:text-[var(--foreground-on-dark)] cursor-pointer shrink-0"
           >
             Retry
           </button>
         </div>
       ) : (
-        <div className="flex items-center gap-2.5 bg-[#0e0f14] px-2.5 py-2 border border-[#2a2d36]">
+        <div className="flex items-center gap-2.5 bg-[var(--surface-dark)] px-2.5 py-2 border border-[var(--border-on-dark)]">
           <button
             type="button"
             onClick={onTogglePlay}
@@ -224,7 +224,7 @@ function RadioClipCard({
                   ? `Pause ${clip.code} radio`
                   : `Play ${clip.code} radio`
             }
-            className="w-7 h-7 bg-[#02d2e3] text-[#090a0b] flex items-center justify-center shrink-0 cursor-pointer hover:brightness-110 active:scale-95 transition-transform"
+            className="w-7 h-7 bg-[var(--accent)] text-[var(--accent-hover-text)] flex items-center justify-center shrink-0 cursor-pointer hover:brightness-110 active:scale-95 transition-transform"
           >
             {isLoading ? (
               <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 animate-spin" fill="none">
@@ -249,7 +249,7 @@ function RadioClipCard({
               <span
                 key={idx}
                 className={`w-0.5 transition-all ${
-                  isPlaying ? 'bg-[#02d2e3] animate-pulse' : 'bg-[#2a2d36]'
+                  isPlaying ? 'bg-[var(--accent)] animate-pulse' : 'bg-[var(--border-on-dark)]'
                 }`}
                 style={{ height: `${isPlaying ? h : Math.max(25, h * 0.6)}%` }}
               />
@@ -265,23 +265,23 @@ function RadioClipCard({
             disabled={!canSeek}
             onChange={(e) => onSeek(Number(e.target.value))}
             aria-label="Audio progress"
-            className={`flex-1 h-1.5 accent-[#02d2e3] ${canSeek ? 'cursor-pointer' : 'cursor-default opacity-60'}`}
+            className={`flex-1 h-1.5 accent-[var(--accent)] ${canSeek ? 'cursor-pointer' : 'cursor-default opacity-60'}`}
             style={{
-              background: `linear-gradient(to right, #02d2e3 ${pct}%, #2a2d36 ${pct}%)`,
+              background: `linear-gradient(to right, var(--accent) ${pct}%, var(--border-on-dark) ${pct}%)`,
             }}
           />
 
           {statusLabel && (
             <span
               className={`text-[10px] uppercase tracking-[0.08em] shrink-0 ${
-                isLoading || isPlaying ? 'text-[#02d2e3]' : 'text-[#b6c1c8]'
+                isLoading || isPlaying ? 'text-[var(--accent)]' : 'text-[var(--foreground-on-dark-muted)]'
               }`}
             >
               {statusLabel}
             </span>
           )}
 
-          <span className="text-[11px] text-[#b6c1c8] tabular-nums shrink-0">
+          <span className="text-[11px] text-[var(--foreground-on-dark-muted)] tabular-nums shrink-0">
             {formatAudioSeconds(currentTime)} / {formatAudioSeconds(duration)}
           </span>
 
@@ -289,7 +289,7 @@ function RadioClipCard({
             type="button"
             onClick={onCycleRate}
             title="Cycle playback speed"
-            className="px-1.5 py-0.5 border border-[#2a2d36] bg-[#1b1d24] text-[10px] font-medium text-white cursor-pointer hover:border-[#02d2e3] tabular-nums shrink-0"
+            className="px-1.5 py-0.5 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-[10px] font-medium text-[var(--foreground-on-dark)] cursor-pointer hover:border-[var(--accent)] tabular-nums shrink-0"
           >
             {playbackRate}x
           </button>
@@ -560,7 +560,7 @@ export function CommsHub() {
     FLAG_BANNER_STYLE[comms?.flag_banner.status ?? 'GREEN'] ?? FLAG_BANNER_STYLE.GREEN
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6 animate-fadeIn bg-[#090a0b] text-white">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6 animate-fadeIn bg-[var(--surface-black)] text-[var(--foreground-on-dark)]">
       {/* Shared hidden audio element enforcing single active playback */}
       <audio
         ref={audioRef}
@@ -618,15 +618,15 @@ export function CommsHub() {
       />
 
       {/* Header & Session Picker */}
-      <BracketPanel variant="dark" className="p-5 sm:p-6 border border-[#2a2d36] space-y-4">
+      <BracketPanel variant="dark" className="p-5 sm:p-6 border border-[var(--border-on-dark)] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.14em] text-[#02d2e3] mb-1">
-              <span className="w-2 h-2 bg-[#02d2e3]" aria-hidden="true" />
+            <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.14em] text-[var(--accent)] mb-1">
+              <span className="w-2 h-2 bg-[var(--accent-badge)]" aria-hidden="true" />
               <span>FIA RACE CONTROL &amp; PIT-WALL AUDIO</span>
             </div>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-tight text-white">
-              TEAM RADIO &amp; RACE CONTROL<span className="text-[#02d2e3]">.</span>
+            <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
+              TEAM RADIO &amp; RACE CONTROL<span className="text-[var(--accent)]">.</span>
             </h1>
           </div>
 
@@ -635,7 +635,7 @@ export function CommsHub() {
               aria-label="Season year"
               value={year}
               onChange={(e) => setYear(Number(e.target.value))}
-              className="h-9 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs font-medium uppercase text-white focus:border-[#02d2e3] focus:outline-none"
+              className="h-9 px-3 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs font-medium uppercase text-[var(--foreground-on-dark)] focus:border-[var(--accent)] focus:outline-none"
             >
               {years.map((y) => (
                 <option key={y} value={y}>
@@ -658,7 +658,7 @@ export function CommsHub() {
                   setSelectedSessionKey(pref.session_key)
                 }
               }}
-              className="h-9 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs font-medium uppercase tracking-[0.06em] text-white max-w-[280px] focus:border-[#02d2e3] focus:outline-none"
+              className="h-9 px-3 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs font-medium uppercase tracking-[0.06em] text-[var(--foreground-on-dark)] max-w-[280px] focus:border-[var(--accent)] focus:outline-none"
             >
               {weekends.map((w) => (
                 <option key={w.meeting_key} value={w.meeting_key}>
@@ -670,7 +670,7 @@ export function CommsHub() {
         </div>
 
         {activeWeekend && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-[#2a2d36]">
+          <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-[var(--border-on-dark)]">
             {activeWeekend.sessions.map((sess) => {
               const active = sess.session_key === selectedSessionKey
               return (
@@ -680,8 +680,8 @@ export function CommsHub() {
                   onClick={() => setSelectedSessionKey(sess.session_key)}
                   className={`px-3 py-1.5 text-xs font-medium uppercase tracking-[0.1em] transition-colors cursor-pointer border ${
                     active
-                      ? 'bg-[#02d2e3] text-[#090a0b] border-[#02d2e3]'
-                      : 'bg-[#1b1d24] text-[#b6c1c8] border-[#2a2d36] hover:text-white hover:border-[#02d2e3]/60'
+                      ? 'bg-[var(--accent)] text-[var(--accent-hover-text)] border-[var(--accent)]'
+                      : 'bg-[var(--surface-dark-raised)] text-[var(--foreground-on-dark-muted)] border-[var(--border-on-dark)] hover:text-[var(--foreground-on-dark)] hover:border-[var(--accent)]/60'
                   }`}
                 >
                   {sess.session_name}
@@ -710,26 +710,26 @@ export function CommsHub() {
               <span className={`text-xs font-bold uppercase tracking-[0.14em] ${bannerStyle.text}`}>
                 {bannerStyle.label}
               </span>
-              <span className="text-xs text-white">
+              <span className="text-xs text-[var(--foreground-on-dark)]">
                 {comms.flag_banner.message}
               </span>
             </div>
-            <span className="text-[11px] uppercase tracking-[0.1em] text-[#b6c1c8] tabular-nums">
+            <span className="text-[11px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)] tabular-nums">
               {comms.radio.length} RADIO CLIPS · {comms.race_control.length} NOTICES
             </span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Team Radio Feed */}
-            <BracketPanel variant="dark" className="lg:col-span-6 p-4 sm:p-5 border border-[#2a2d36] space-y-4">
+            <BracketPanel variant="dark" className="lg:col-span-6 p-4 sm:p-5 border border-[var(--border-on-dark)] space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+                <h2 className="font-display text-xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
                   TEAM RADIO
                 </h2>
                 <button
                   type="button"
                   onClick={() => setSortOrder((s) => (s === 'desc' ? 'asc' : 'desc'))}
-                  className="text-xs uppercase tracking-[0.1em] text-[#02d2e3] hover:text-white cursor-pointer"
+                  className="text-xs uppercase tracking-[0.1em] text-[var(--accent)] hover:text-[var(--foreground-on-dark)] cursor-pointer"
                 >
                   SORT: {sortOrder === 'desc' ? 'NEWEST' : 'OLDEST'}
                 </button>
@@ -740,7 +740,7 @@ export function CommsHub() {
                   aria-label="Filter radio by driver"
                   value={driverFilter}
                   onChange={(e) => setDriverFilter(e.target.value)}
-                  className="h-8 px-2.5 border border-[#2a2d36] bg-[#1b1d24] text-xs text-white focus:border-[#02d2e3] focus:outline-none"
+                  className="h-8 px-2.5 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs text-[var(--foreground-on-dark)] focus:border-[var(--accent)] focus:outline-none"
                 >
                   <option value="all">All drivers</option>
                   {comms.drivers.map((d) => (
@@ -761,8 +761,8 @@ export function CommsHub() {
                     }
                     className={`h-8 px-2.5 border text-[10px] font-semibold uppercase tracking-[0.1em] cursor-pointer transition-colors shrink-0 ${
                       driverFilter === String(favCommsDriver.driver_number)
-                        ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b]'
-                        : 'border-[#02d2e3]/60 bg-[#02d2e3]/10 text-[#02d2e3] hover:bg-[#02d2e3]/20'
+                        ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-hover-text)]'
+                        : 'border-[var(--accent)]/60 bg-[var(--accent)]/10 text-[var(--accent)] hover:bg-[var(--accent)]/20'
                     }`}
                   >
                     FAV · {favCommsDriver.code}
@@ -774,7 +774,7 @@ export function CommsHub() {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search driver or team"
                   aria-label="Search team radio"
-                  className="flex-1 min-w-[160px] h-8 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs text-white placeholder:text-[rgb(255_255_255/0.4)] focus:border-[#02d2e3] focus:outline-none"
+                  className="flex-1 min-w-[160px] h-8 px-3 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs text-[var(--foreground-on-dark)] placeholder:text-[var(--foreground-on-dark-faint)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </div>
 
@@ -809,9 +809,9 @@ export function CommsHub() {
             </BracketPanel>
 
             {/* Race Control Feed */}
-            <BracketPanel variant="dark" className="lg:col-span-6 p-4 sm:p-5 border border-[#2a2d36] space-y-4">
+            <BracketPanel variant="dark" className="lg:col-span-6 p-4 sm:p-5 border border-[var(--border-on-dark)] space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+                <h2 className="font-display text-xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
                   RACE CONTROL
                 </h2>
                 <TabBar
@@ -834,7 +834,7 @@ export function CommsHub() {
               ) : (
                 <div
                   data-lenis-prevent
-                  className="divide-y divide-[#2a2d36] max-h-[600px] overflow-y-auto overscroll-contain pr-1"
+                  className="divide-y divide-[var(--border-on-dark)] max-h-[600px] overflow-y-auto overscroll-contain pr-1"
                 >
                   {filteredRc.map((item) => {
                     const badge = eventBadge(item)

@@ -228,6 +228,8 @@ export function HeroCircuit3D({
     hover: 0,
     x: 0,
     y: 0,
+    carSpeed: 0,
+    carProgress: 0,
   })
 
   const resolved2D = useMemo(() => {
@@ -333,7 +335,45 @@ export function HeroCircuit3D({
         keyLight.position.set(1.8, 2.5, 3.2)
         scene.add(keyLight)
 
-        const cyanRim = new THREE.DirectionalLight(0x02d2e3, 1.15)
+        const getActiveTheme = () =>
+          typeof document !== 'undefined'
+            ? document.documentElement.dataset.theme ?? 'default'
+            : 'default'
+
+        const themePalette = (theme: string) => {
+          if (theme === 'redbull-rb18') {
+            return {
+              rim: 0xffc906,
+              top: 0xf4f7fc,
+              side: 0xcc1e4a,
+              sideEmissive: 0x7a102b,
+              shadow: 0x0a1128,
+              marker: 0xffc906,
+            }
+          }
+          if (theme === 'ferrari') {
+            return {
+              rim: 0x2a4c9e,
+              top: 0x8b011a,
+              side: 0x2a4c9e,
+              sideEmissive: 0x1b3470,
+              shadow: 0x2a4c9e,
+              marker: 0xf6bb02,
+            }
+          }
+          return {
+            rim: 0x02d2e3,
+            top: 0x090a0b,
+            side: 0x02d2e3,
+            sideEmissive: 0x014e57,
+            shadow: 0x090a0b,
+            marker: 0x02d2e3,
+          }
+        }
+
+        let pal = themePalette(getActiveTheme())
+
+        const cyanRim = new THREE.DirectionalLight(pal.rim, 1.15)
         cyanRim.position.set(-2.2, -1.6, 1.4)
         scene.add(cyanRim)
 
@@ -342,14 +382,14 @@ export function HeroCircuit3D({
 
         trackGeo = buildTrackRibbonGeometry(loop2D, 0.036, 0.14)
         const topMat = new THREE.MeshStandardMaterial({
-          color: 0x090a0b,
+          color: pal.top,
           roughness: 0.35,
           metalness: 0.25,
           side: THREE.DoubleSide,
         })
         const sideMat = new THREE.MeshStandardMaterial({
-          color: 0x02d2e3,
-          emissive: 0x014e57,
+          color: pal.side,
+          emissive: pal.sideEmissive,
           emissiveIntensity: 0.45,
           roughness: 0.28,
           metalness: 0.55,
@@ -362,7 +402,7 @@ export function HeroCircuit3D({
         // Soft cast shadow mesh underneath on the ground plane
         shadowGeo = buildTrackRibbonGeometry(loop2D, 0.044, 0)
         const shadowMat = new THREE.MeshBasicMaterial({
-          color: 0x090a0b,
+          color: pal.shadow,
           transparent: true,
           opacity: 0.0,
           depthWrite: false,
@@ -373,12 +413,12 @@ export function HeroCircuit3D({
         shadowMesh.position.set(0, 0, -0.02)
         trackGroup.add(shadowMesh)
 
-        // Start/Finish cyan beacon on the ribbon
+        // Start/Finish beacon on the ribbon
         sfGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.19, 18)
         sfGeo.rotateX(Math.PI / 2)
         const sfMat = new THREE.MeshStandardMaterial({
-          color: 0x02d2e3,
-          emissive: 0x02d2e3,
+          color: pal.marker,
+          emissive: pal.marker,
           emissiveIntensity: 0.65,
           roughness: 0.2,
         })
@@ -386,6 +426,26 @@ export function HeroCircuit3D({
         sfMarker = new THREE.Mesh(sfGeo, sfMat)
         sfMarker.position.set(loop2D[0].x, loop2D[0].y, 0.09)
         trackGroup.add(sfMarker)
+
+        const themeObserver = new MutationObserver(() => {
+          pal = themePalette(getActiveTheme())
+          cyanRim.color.setHex(pal.rim)
+          topMat.color.setHex(pal.top)
+          sideMat.color.setHex(pal.side)
+          sideMat.emissive.setHex(pal.sideEmissive)
+          shadowMat.color.setHex(pal.shadow)
+          sfMat.color.setHex(pal.marker)
+          sfMat.emissive.setHex(pal.marker)
+          if (renderer && scene && camera) {
+            renderer.render(scene, camera)
+          }
+        })
+        themeObserver.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ['data-theme'],
+        })
+        ;(el as HTMLElement & { __pwThemeObserver?: MutationObserver }).__pwThemeObserver =
+          themeObserver
 
         setWebglActive(true)
       } catch {
@@ -434,8 +494,24 @@ export function HeroCircuit3D({
         trackMesh.scale.set(1, 1, extrudeScale)
         trackMesh.position.z = 0.12 * h
 
+        // Hover-to-drive car marker: accelerate smoothly on hover, coast to a stop on leave
+        const lapSpeed = 0.14
+        const targetSpeed = m.targetHover > 0.5 ? lapSpeed : 0
+        const speedLerp = 1 - Math.exp(-5.5 * dt)
+        m.carSpeed += (targetSpeed - m.carSpeed) * speedLerp
+        if (m.carSpeed > 0.0002) {
+          m.carProgress = (m.carProgress + m.carSpeed * dt) % 1
+        }
+        const loopLen = loop2D.length
+        const fIdx = m.carProgress * loopLen
+        const i0 = Math.floor(fIdx) % loopLen
+        const i1 = (i0 + 1) % loopLen
+        const frac = fIdx - Math.floor(fIdx)
+        const carX = loop2D[i0].x + (loop2D[i1].x - loop2D[i0].x) * frac
+        const carY = loop2D[i0].y + (loop2D[i1].y - loop2D[i0].y) * frac
+
         sfMarker.scale.set(1, 1, extrudeScale)
-        sfMarker.position.z = 0.12 * h + 0.08 * extrudeScale
+        sfMarker.position.set(carX, carY, 0.12 * h + 0.08 * extrudeScale)
 
         shadowMesh.position.set(-m.x * 0.06 * h, -0.08 * h, -0.06 * h)
         const shadowMat = shadowMesh.material as THREE.MeshBasicMaterial
@@ -451,7 +527,8 @@ export function HeroCircuit3D({
         Math.abs(m.targetX - m.x) < 0.002 &&
         Math.abs(m.targetY - m.y) < 0.002 &&
         m.targetHover === 0 &&
-        m.hover < 0.002
+        m.hover < 0.002 &&
+        m.carSpeed < 0.0002
 
       if (!settled) {
         rafId = requestAnimationFrame(renderFrame)
@@ -513,6 +590,7 @@ export function HeroCircuit3D({
 
     return () => {
       cancelAnimationFrame(rafId)
+      ;(el as HTMLElement & { __pwThemeObserver?: MutationObserver }).__pwThemeObserver?.disconnect()
       el.removeEventListener('pointerenter', onEnter)
       el.removeEventListener('pointermove', onMove)
       el.removeEventListener('pointerleave', onLeave)
@@ -557,7 +635,7 @@ export function HeroCircuit3D({
             <path
               d={resolved2D.path}
               fill="none"
-              stroke="#dfe5e9"
+              stroke="var(--border-muted, #dfe5e9)"
               strokeWidth="36"
               strokeLinejoin="round"
               strokeLinecap="round"
@@ -565,7 +643,7 @@ export function HeroCircuit3D({
             <path
               d={resolved2D.path}
               fill="none"
-              stroke="#090a0b"
+              stroke="var(--foreground, #090a0b)"
               strokeWidth="14"
               strokeLinejoin="round"
               strokeLinecap="round"
@@ -575,8 +653,8 @@ export function HeroCircuit3D({
                 cx={resolved2D.sf.x}
                 cy={resolved2D.sf.y}
                 r="18"
-                fill="#02d2e3"
-                stroke="#090a0b"
+                fill="var(--accent-badge, #02d2e3)"
+                stroke="var(--foreground, #090a0b)"
                 strokeWidth="6"
               />
             )}

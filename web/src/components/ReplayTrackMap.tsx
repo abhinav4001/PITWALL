@@ -157,13 +157,13 @@ export function ReplayTrackMap({
   }, [isPlaying])
 
   return (
-    <BracketPanel variant="dark" className="border border-[#2a2d36] p-4 sm:p-5 space-y-3">
+    <BracketPanel variant="dark" className="border border-[var(--border-on-dark)] p-4 sm:p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+          <h2 className="font-display text-xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
             LIVE TRACK MAP
           </h2>
-          <p className="text-[11px] uppercase tracking-[0.1em] text-[#b6c1c8]">
+          <p className="text-[11px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)]">
             {outline ? `${outline.circuit} (${outline.year})` : 'CIRCUIT TELEMETRY'} · CLICK ANY CAR TO FOCUS
           </p>
         </div>
@@ -182,16 +182,16 @@ export function ReplayTrackMap({
       {loadingOutline ? (
         <Skeleton className="h-[420px]" />
       ) : !outline || !pathD ? (
-        <div className="h-[420px] border border-[#2a2d36] bg-[#0e0f14] flex items-center justify-center p-6 text-center">
+        <div className="h-[420px] border border-[var(--border-on-dark)] bg-[var(--surface-dark)] flex items-center justify-center p-6 text-center">
           <div className="space-y-1.5 max-w-sm">
-            <p className="font-display text-lg uppercase text-white">TRACK OUTLINE UNAVAILABLE</p>
-            <p className="text-xs text-[#b6c1c8]">
+            <p className="font-display text-lg uppercase text-[var(--foreground-on-dark)]">TRACK OUTLINE UNAVAILABLE</p>
+            <p className="text-xs text-[var(--foreground-on-dark-muted)]">
               No projected GPS circuit geometry was found for this replay session.
             </p>
           </div>
         </div>
       ) : (
-        <div className="relative border border-[#2a2d36] bg-[#0e0f14] p-3">
+        <div className="relative border border-[var(--border-on-dark)] bg-[var(--surface-dark)] p-3">
           {usingEstimated && (
             <div className="mb-2 border-l-2 border-amber-400 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
               GPS coordinates unavailable at this timestamp; showing estimated lap/gap positions.
@@ -226,7 +226,7 @@ export function ReplayTrackMap({
             <path
               d={pathD}
               fill="none"
-              stroke="#02d2e3"
+              stroke="var(--accent)"
               strokeOpacity={0.28}
               strokeWidth={Math.max(1.5, vbWidth * 0.0022)}
               strokeLinejoin="round"
@@ -240,15 +240,15 @@ export function ReplayTrackMap({
                   cx={outline.start_finish.x}
                   cy={outline.start_finish.y}
                   r={Math.max(6, vbWidth * 0.008)}
-                  fill="#090a0b"
-                  stroke="#02d2e3"
+                  fill="var(--surface-black)"
+                  stroke="var(--accent-badge)"
                   strokeWidth={Math.max(2, vbWidth * 0.003)}
                 />
                 <text
                   x={outline.start_finish.x}
                   y={outline.start_finish.y - Math.max(10, vbWidth * 0.014)}
                   textAnchor="middle"
-                  fill="#02d2e3"
+                  fill="var(--accent-badge)"
                   fontSize={Math.max(11, vbWidth * 0.016)}
                   fontWeight="700"
                 >
@@ -289,7 +289,7 @@ export function ReplayTrackMap({
                       cy={0}
                       r={r * 1.9}
                       fill="none"
-                      stroke="#02d2e3"
+                      stroke="var(--accent-badge)"
                       strokeWidth={Math.max(2, vbWidth * 0.003)}
                       strokeOpacity={0.9}
                     />
@@ -299,13 +299,13 @@ export function ReplayTrackMap({
                     cy={0}
                     r={r}
                     fill={colour}
-                    stroke={isSelected ? '#ffffff' : '#090a0b'}
+                    stroke={isSelected ? 'var(--foreground-on-dark)' : 'var(--surface-black)'}
                     strokeWidth={Math.max(1.5, vbWidth * 0.0022)}
                   />
                   <text
                     x={r + Math.max(3, vbWidth * 0.004)}
                     y={labelSize * 0.35}
-                    fill={isSelected ? '#02d2e3' : '#e2e8f0'}
+                    fill={isSelected ? 'var(--accent-badge)' : 'var(--foreground-on-dark)'}
                     fontSize={labelSize}
                     fontWeight={isSelected ? '700' : '600'}
                   >

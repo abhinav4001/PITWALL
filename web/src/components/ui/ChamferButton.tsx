@@ -2,6 +2,7 @@ import React from 'react'
 
 export interface ChamferButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'solid' | 'hollow'
+  tone?: 'default' | 'pitwall' | 'cta'
   size?: 'sm' | 'md' | 'lg'
   showArrow?: boolean
 }
@@ -14,6 +15,7 @@ const SIZE_CLASSES: Record<NonNullable<ChamferButtonProps['size']>, string> = {
 
 export function ChamferButton({
   variant = 'solid',
+  tone = 'default',
   size = 'md',
   showArrow = true,
   disabled,
@@ -23,8 +25,19 @@ export function ChamferButton({
 }: ChamferButtonProps) {
   const baseBg =
     variant === 'solid'
-      ? 'bg-[#0e0f14] text-[#02d2e3]'
-      : 'bg-transparent text-[#02d2e3]'
+      ? tone === 'pitwall'
+        ? 'bg-[var(--accent-pitwall-bg)] text-[var(--accent-pitwall-text)]'
+        : tone === 'cta'
+          ? 'bg-[var(--accent-cta)] text-[var(--accent-cta-text)]'
+          : 'bg-[var(--surface-dark)] text-[var(--accent)]'
+      : 'bg-transparent text-[var(--accent)]'
+
+  const borderStroke =
+    tone === 'pitwall'
+      ? 'var(--accent-pitwall-bg)'
+      : tone === 'cta'
+        ? 'var(--accent-cta)'
+        : 'var(--accent)'
 
   return (
     <button
@@ -32,7 +45,7 @@ export function ChamferButton({
       className={`pw-chamfer-btn group font-sans font-medium uppercase tracking-[0.12em] cursor-pointer select-none focus:outline-none disabled:opacity-45 disabled:pointer-events-none ${baseBg} ${SIZE_CLASSES[size]} ${className}`}
       {...rest}
     >
-      {/* Chamfered 1px cyan border SVG */}
+      {/* Chamfered 1px accent border SVG */}
       <svg
         viewBox="0 0 100 40"
         preserveAspectRatio="none"
@@ -42,13 +55,13 @@ export function ChamferButton({
         <polygon
           points="0.5,0.5 99.5,0.5 99.5,29.5 89.5,39.5 0.5,39.5"
           fill="none"
-          stroke="var(--accent)"
+          stroke={borderStroke}
           strokeWidth="1"
           vectorEffect="non-scaling-stroke"
         />
       </svg>
 
-      <span className="relative z-10 inline-flex items-center gap-2 transition-colors duration-200 group-hover:text-[#090a0b] group-focus-visible:text-[#090a0b]">
+      <span className="relative z-10 inline-flex items-center gap-2 transition-colors duration-200 group-hover:text-[var(--accent-hover-text)] group-focus-visible:text-[var(--accent-hover-text)]">
         <span>{children}</span>
         {showArrow && (
           <svg

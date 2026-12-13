@@ -333,3 +333,88 @@ def test_weather_condition_reports_slippery_when_that_is_the_majority(
     ]
     summary = replayer.weather_summary()
     assert summary["condition"] == "slippery"
+
+
+def test_replay_clock_advance_avoids_truncation_drift() -> None:
+    from pitwall.realtime.session_replay import ReplayClock
+
+    clock = ReplayClock(start_ns=0, end_ns=100_000_000_000, position_ns=0)
+    # 1000 ticks of 1/60s * 60x speed = 1000 * (1/60) = 16.666... s, or fractional ns
+    step = 0.0000000009  # 0.9 ns -> int() would truncate to 0, round() rounds to 1 ns
+    for _ in range(100):
+        clock.advance(step)
+    assert clock.position_ns == 100
+
+
+def test_driver_pace_works_in_early_race_laps(replayer: SessionReplayer) -> None:
+    # Restrict driver 1 to a single clean lap and verify driver_pace returns it
+    replayer._laps[1] = [  # noqa: SLF001
+        {"lap_number": 1, "lap_duration": 91.25, "is_pit_out_lap": False},
+    ]
+    assert replayer.driver_pace(1) == pytest.approx(91.25)
+
+
+def test_lazy_location_chunk_does_not_truncate_race_duration(tmp_path: Path) -> None:
+    """A 90s lazy location chunk must not clamp clock.duration_s when laps span a full race."""
+    pack_dir = tmp_path / "99999"
+    pack_dir.mkdir(parents=True)
+    (pack_dir / "meta.json").write_text(
+        json.dumps(
+            {
+                "session_key": 99999,
+                "circuit_short_name": "Yas Marina Circuit",
+                "year": 2026,
+                "date_start": "2026-12-06T13:00:00+00:00",
+                "date_end": "2026-12-06T14:30:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (pack_dir / "drivers.json").write_text(
+        json.dumps([{"driver_number": 1, "name_acronym": "VER", "full_name": "Max Verstappen"}]),
+        encoding="utf-8",
+    )
+    (pack_dir / "laps.json").write_text(
+        json.dumps(
+            [
+                {
+                    "driver_number": 1,
+                    "lap_number": 1,
+                    "date_start": "2026-12-06T13:03:00+00:00",
+                    "lap_duration": 90.0,
+                },
+                {
+                    "driver_number": 1,
+                    "lap_number": 58,
+                    "date_start": "2026-12-06T14:28:00+00:00",
+                    "lap_duration": 90.0,
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    chunks_dir = pack_dir / "location_chunks"
+    chunks_dir.mkdir()
+    (chunks_dir / "chunk_00000.json").write_text(
+        json.dumps(
+            [
+                {"driver_number": 1, "date": "2026-12-06T13:03:00+00:00", "x": 10.0, "y": 20.0},
+                {"driver_number": 1, "date": "2026-12-06T13:04:29+00:00", "x": 15.0, "y": 25.0},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    for empty_name in (
+        "intervals.json",
+        "stints.json",
+        "position.json",
+        "race_control.json",
+        "weather.json",
+    ):
+        (pack_dir / empty_name).write_text("[]", encoding="utf-8")
+
+    from pitwall.data.session_pack import SessionPack
+
+    replayer = SessionReplayer(SessionPack.load(99999, tmp_path))
+    assert replayer.clock.duration_s > 4500.0
+    assert replayer.total_laps == 58

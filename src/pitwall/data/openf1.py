@@ -125,7 +125,14 @@ class OpenF1Client:
         timeout: float = 20.0,
         max_retries: int = 3,
         user_agent: str = "PitWall/2.0 (+https://github.com/abhinav4001/PITWALL)",
+        api_key: str | None = None,
+        base_url: str | None = None,
     ) -> None:
+        import os
+
+        from pitwall.config import get_settings
+
+        self.base_url = (base_url or get_settings().openf1_base_url or BASE_URL).rstrip("/")
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.max_retries = max_retries
@@ -137,9 +144,14 @@ class OpenF1Client:
         self._mem_cache: OrderedDict[Path, tuple[float, list[dict[str, Any]] | dict[str, Any]]] = (
             OrderedDict()
         )
+        headers = {"User-Agent": user_agent}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        elif (key := os.getenv("OPENF1_API_KEY")):
+            headers["Authorization"] = f"Bearer {key}"
         self._client = httpx.AsyncClient(
             timeout=timeout,
-            headers={"User-Agent": user_agent},
+            headers=headers,
             follow_redirects=True,
         )
         self._closed = False
@@ -213,7 +225,7 @@ class OpenF1Client:
         for attempt in range(self.max_retries):
             await self._throttle.acquire()
             try:
-                response = await self._client.get(f"{BASE_URL}/{endpoint}", params=params)
+                response = await self._client.get(f"{self.base_url}/{endpoint}", params=params)
             except httpx.HTTPError as exc:
                 logger.warning("openf1: %s failed (%s)", endpoint, exc)
                 sleep_for = min(delay, 4.0)

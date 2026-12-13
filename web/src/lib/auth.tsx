@@ -32,6 +32,51 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
+function buildAuthRedirectUrl(subpath = ''): string {
+  const base = (import.meta.env.BASE_URL ?? '/').replace(/\/+$/, '')
+  const cleanSubpath = subpath ? `/${subpath.replace(/^\/+/, '')}` : ''
+  return `${window.location.origin}${base}${cleanSubpath}`
+}
+
+const AUTH_FREE_ATTEMPTS = 3
+const AUTH_BASE_BACKOFF_MS = 2000
+const AUTH_MAX_BACKOFF_MS = 60_000
+
+interface RateLimitEntry {
+  failures: number
+  blockedUntil: number
+}
+
+const authRateLimits = new Map<string, RateLimitEntry>()
+
+function checkAuthRateLimit(action: string): string | null {
+  const entry = authRateLimits.get(action)
+  if (!entry) return null
+  const remainingMs = entry.blockedUntil - Date.now()
+  if (remainingMs > 0) {
+    const seconds = Math.ceil(remainingMs / 1000)
+    return `Too many attempts. Please wait ${seconds}s before trying again.`
+  }
+  return null
+}
+
+function recordAuthAttempt(action: string, succeeded: boolean): void {
+  if (succeeded) {
+    authRateLimits.delete(action)
+    return
+  }
+  const prev = authRateLimits.get(action) ?? { failures: 0, blockedUntil: 0 }
+  const failures = prev.failures + 1
+  const backoffMs =
+    failures > AUTH_FREE_ATTEMPTS
+      ? Math.min(AUTH_MAX_BACKOFF_MS, AUTH_BASE_BACKOFF_MS * 2 ** (failures - AUTH_FREE_ATTEMPTS - 1))
+      : 0
+  authRateLimits.set(action, {
+    failures,
+    blockedUntil: backoffMs > 0 ? Date.now() + backoffMs : 0,
+  })
+}
+
 async function fetchOrInitProfile(user: User): Promise<UserProfile | null> {
   if (!supabase) return null
   try {
@@ -142,10 +187,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       return { error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
     }
+    const limited = checkAuthRateLimit('signIn')
+    if (limited) return { error: limited }
     try {
       const { error } = await supabase.auth.signInWithPassword({ email, password })
+      recordAuthAttempt('signIn', !error)
       return { error: error?.message ?? null }
     } catch (err) {
+      recordAuthAttempt('signIn', false)
       return { error: err instanceof Error ? err.message : 'Unable to sign in.' }
     }
   }, [])
@@ -155,19 +204,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!supabase) {
         return { error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
       }
+      const limited = checkAuthRateLimit('signUp')
+      if (limited) return { error: limited }
       try {
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
           options: {
             data: displayName ? { full_name: displayName } : undefined,
-            emailRedirectTo: `${window.location.origin}/login`,
+            emailRedirectTo: buildAuthRedirectUrl('login'),
           },
         })
-        if (error) return { error: error.message }
+        if (error) {
+          recordAuthAttempt('signUp', false)
+          return { error: error.message }
+        }
+        recordAuthAttempt('signUp', true)
         const needsEmailConfirmation = !data.session
         return { error: null, needsEmailConfirmation }
       } catch (err) {
+        recordAuthAttempt('signUp', false)
         return { error: err instanceof Error ? err.message : 'Unable to sign up.' }
       }
     },
@@ -182,7 +238,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: window.location.origin,
+          redirectTo: buildAuthRedirectUrl(),
         },
       })
       return { error: error?.message ?? null }
@@ -195,12 +251,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       return { error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
     }
+    const limited = checkAuthRateLimit('resetPassword')
+    if (limited) return { error: limited }
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/login`,
+        redirectTo: buildAuthRedirectUrl('login'),
       })
+      recordAuthAttempt('resetPassword', !error)
       return { error: error?.message ?? null }
     } catch (err) {
+      recordAuthAttempt('resetPassword', false)
       return { error: err instanceof Error ? err.message : 'Unable to send reset email.' }
     }
   }, [])
@@ -209,11 +269,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       return { error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
     }
+    const limited = checkAuthRateLimit('updatePassword')
+    if (limited) return { error: limited }
     try {
       const { error } = await supabase.auth.updateUser({ password })
+      recordAuthAttempt('updatePassword', !error)
       if (!error) setPasswordRecovery(false)
       return { error: error?.message ?? null }
     } catch (err) {
+      recordAuthAttempt('updatePassword', false)
       return { error: err instanceof Error ? err.message : 'Unable to update password.' }
     }
   }, [])

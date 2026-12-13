@@ -24,9 +24,22 @@ export function ChequeredDissolve({
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    const fillMain = carry === 'light' ? '#f7fafb' : '#090a0b'
-    const fillNext = carry === 'light' ? '#090a0b' : '#f7fafb'
-    const fillAccent = '#02d2e3'
+    const resolveColors = () => {
+      const s = getComputedStyle(document.documentElement)
+      const light = s.getPropertyValue('--background').trim() || '#f7fafb'
+      const dark =
+        s.getPropertyValue('--surface-band').trim() ||
+        s.getPropertyValue('--surface-black').trim() ||
+        '#090a0b'
+      const accent = s.getPropertyValue('--accent').trim() || '#02d2e3'
+      return {
+        fillMain: carry === 'light' ? light : dark,
+        fillNext: carry === 'light' ? dark : light,
+        fillAccent: accent,
+      }
+    }
+
+    let { fillMain, fillNext, fillAccent } = resolveColors()
 
     const draw = () => {
       const rect = canvas.getBoundingClientRect()
@@ -75,12 +88,25 @@ export function ChequeredDissolve({
       rafId = requestAnimationFrame(draw)
     }
 
+    const observer = new MutationObserver(() => {
+      const next = resolveColors()
+      fillMain = next.fillMain
+      fillNext = next.fillNext
+      fillAccent = next.fillAccent
+      draw()
+    })
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    })
+
     draw()
     window.addEventListener('scroll', onScroll, { passive: true })
     window.addEventListener('resize', onScroll, { passive: true })
 
     return () => {
       cancelAnimationFrame(rafId)
+      observer.disconnect()
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', onScroll)
     }

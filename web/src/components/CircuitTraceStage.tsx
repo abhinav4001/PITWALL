@@ -124,14 +124,14 @@ export function CircuitTraceStage({
       ref={stageRef}
       onPointerMove={handlePointerMove}
       onPointerLeave={() => setReticle(null)}
-      className="relative w-full h-full min-h-[340px] sm:min-h-[420px] flex items-center justify-center overflow-hidden bg-[#090a0b] border border-[#2a2d36]"
+      className="relative w-full h-full min-h-[340px] sm:min-h-[420px] flex items-center justify-center overflow-hidden bg-[var(--surface-black)] border border-[var(--border-on-dark)]"
     >
       {/* Halftone dot grid */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 opacity-25"
         style={{
-          backgroundImage: 'radial-gradient(#2a2d36 1px, transparent 1px)',
+          backgroundImage: 'radial-gradient(var(--border-on-dark) 1px, transparent 1px)',
           backgroundSize: '18px 18px',
         }}
       />
@@ -147,7 +147,7 @@ export function CircuitTraceStage({
           y1="500"
           x2="1000"
           y2="500"
-          stroke="#02d2e3"
+          stroke="var(--accent-secondary)"
           strokeWidth="2"
           strokeDasharray="16 16"
         />
@@ -156,7 +156,7 @@ export function CircuitTraceStage({
           y1="0"
           x2="500"
           y2="1000"
-          stroke="#02d2e3"
+          stroke="var(--accent-secondary)"
           strokeWidth="2"
           strokeDasharray="16 16"
         />
@@ -165,7 +165,7 @@ export function CircuitTraceStage({
           cy="500"
           r="280"
           fill="none"
-          stroke="rgba(2, 210, 227, 0.22)"
+          stroke="var(--accent-muted)"
           strokeWidth="2.5"
           className="animate-pulse"
         />
@@ -192,18 +192,18 @@ export function CircuitTraceStage({
         <path
           d={resolvedPath}
           fill="none"
-          stroke="#2a2d36"
+          stroke="var(--border-on-dark)"
           strokeWidth="20"
           strokeLinejoin="round"
           strokeLinecap="round"
         />
 
-        {/* Animated hot-lap cyan ribbon */}
+        {/* Animated hot-lap accent ribbon */}
         <path
           ref={pathRef}
           d={resolvedPath}
           fill="none"
-          stroke="#02d2e3"
+          stroke="var(--accent)"
           strokeWidth="9"
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -213,11 +213,11 @@ export function CircuitTraceStage({
           filter={hotTip.active ? 'url(#pw-cyan-glow)' : undefined}
         />
 
-        {/* White hot tip */}
+        {/* Hot-lap marker tip */}
         {hotTip.active && (
           <g>
-            <circle cx={hotTip.x} cy={hotTip.y} r="18" fill="rgba(2, 210, 227, 0.35)" />
-            <circle cx={hotTip.x} cy={hotTip.y} r="8.5" fill="#ffffff" />
+            <circle cx={hotTip.x} cy={hotTip.y} r="18" fill="var(--accent-badge)" fillOpacity="0.35" />
+            <circle cx={hotTip.x} cy={hotTip.y} r="8.5" fill="var(--foreground-on-dark)" />
           </g>
         )}
       </svg>
@@ -229,9 +229,9 @@ export function CircuitTraceStage({
           style={{
             transform: `translate(${reticle.x - 16}px, ${reticle.y - 16}px)`,
           }}
-          className="pointer-events-none absolute top-0 left-0 z-20 w-8 h-8 border border-[#02d2e3]/70 flex items-center justify-center"
+          className="pointer-events-none absolute top-0 left-0 z-20 w-8 h-8 border border-[var(--accent)]/70 flex items-center justify-center"
         >
-          <span className="w-1 h-1 bg-[#02d2e3]" />
+          <span className="w-1 h-1 bg-[var(--accent)]" />
         </div>
       )}
     </div>

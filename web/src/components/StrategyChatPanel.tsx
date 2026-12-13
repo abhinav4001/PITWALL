@@ -20,6 +20,13 @@ const QUICK_PROMPTS = [
   'How is tyre degradation looking?',
 ] as const
 
+function cleanMessageText(raw: string): string {
+  return raw
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .trim()
+}
+
 function formatStatValue(key: string, value: number): string {
   if (!Number.isFinite(value)) return '—'
   if (key === 'p_beat_rival') return `${(value * 100).toFixed(0)}%`
@@ -84,11 +91,12 @@ export function StrategyChatPanel({
       role: 'user',
       text: query,
     }
+    const history = messages.slice(-8).map(({ role, text }) => ({ role, text }))
     setMessages((prev) => [...prev, userEntry])
     setInput('')
     setSending(true)
 
-    const res = await api.chat(query, driverNumber ?? undefined, sessionKey, elapsedS)
+    const res = await api.chat(query, driverNumber ?? undefined, sessionKey, elapsedS, history)
     if (!mountedRef.current) return
 
     if (isUnavailable(res) || res.available === false) {
@@ -125,13 +133,13 @@ export function StrategyChatPanel({
   }
 
   return (
-    <BracketPanel variant="dark" className="border border-[#2a2d36] p-4 sm:p-5 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <BracketPanel variant="dark" className="border border-[var(--border-on-dark)] p-4 sm:p-5 flex flex-col h-full min-h-[380px] gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div>
-          <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+          <h2 className="font-display text-xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
             RACE ENGINEER CHAT
           </h2>
-          <p className="text-[11px] uppercase tracking-[0.1em] text-[#b6c1c8]">
+          <p className="text-[11px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)]">
             {driverCode ? `${driverCode} (#${driverNumber})` : driverNumber != null ? `DRIVER #${driverNumber}` : 'FIELD CONTEXT'} · SIMULATION-BACKED
           </p>
         </div>
@@ -140,7 +148,7 @@ export function StrategyChatPanel({
             type="button"
             onClick={() => setMessages([])}
             disabled={sending}
-            className="h-7 px-2.5 border border-[#2a2d36] bg-[#1b1d24] text-[10px] font-medium uppercase tracking-[0.12em] text-[#b6c1c8] hover:text-white hover:border-[#02d2e3] cursor-pointer disabled:opacity-50"
+            className="h-7 px-2.5 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--foreground-on-dark-muted)] hover:text-[var(--foreground-on-dark)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
           >
             CLEAR
           </button>
@@ -148,14 +156,14 @@ export function StrategyChatPanel({
       </div>
 
       {/* Quick-prompt chips */}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 shrink-0">
         {QUICK_PROMPTS.map((prompt) => (
           <button
             key={prompt}
             type="button"
             disabled={sending}
             onClick={() => void sendQuery(prompt)}
-            className="px-2.5 py-1 border border-[#2a2d36] bg-[#1b1d24] text-[11px] text-[#b6c1c8] hover:border-[#02d2e3] hover:text-[#02d2e3] cursor-pointer transition-colors disabled:opacity-50"
+            className="px-2.5 py-1 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-[11px] text-[var(--foreground-on-dark-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer transition-colors disabled:opacity-50"
           >
             {prompt}
           </button>
@@ -166,11 +174,11 @@ export function StrategyChatPanel({
       <div
         ref={listRef}
         data-lenis-prevent
-        className="border border-[#2a2d36] bg-[#0e0f14] p-3 h-64 overflow-y-auto overscroll-contain space-y-3"
+        className="border border-[var(--border-on-dark)] bg-[var(--surface-dark)] p-3 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3"
       >
         {messages.length === 0 ? (
           <div className="h-full flex items-center justify-center text-center px-4">
-            <p className="text-xs text-[#b6c1c8] max-w-sm">
+            <p className="text-xs text-[var(--foreground-on-dark-muted)] max-w-sm">
               Ask the Race Engineer about pit windows, 1-stop vs 2-stop pace, undercuts, or tyre
               degradation. Every number comes directly from the simulation engine.
             </p>
@@ -184,14 +192,14 @@ export function StrategyChatPanel({
               <div
                 className={`max-w-[90%] px-3 py-2 text-xs leading-relaxed border ${
                   msg.role === 'user'
-                    ? 'border-[#02d2e3]/50 bg-[#02d2e3]/15 text-white'
+                    ? 'border-[var(--accent)]/50 bg-[var(--accent)]/15 text-[var(--foreground-on-dark)]'
                     : msg.isError
                       ? 'border-amber-400/50 bg-amber-500/10 text-amber-200'
-                      : 'border-[#2a2d36] bg-[#1b1d24] text-[#e2e8f0]'
+                      : 'border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-[var(--foreground-on-dark)]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-1 text-[10px] uppercase tracking-[0.12em]">
-                  <span className={msg.role === 'user' ? 'text-[#02d2e3]' : 'text-[#b6c1c8]'}>
+                  <span className={msg.role === 'user' ? 'text-[var(--accent)]' : 'text-[var(--foreground-on-dark-muted)]'}>
                     {msg.role === 'user' ? 'PIT WALL' : 'RACE ENGINEER'}
                   </span>
                   {msg.nSims != null && (
@@ -199,17 +207,17 @@ export function StrategyChatPanel({
                   )}
                 </div>
 
-                <p>{msg.text}</p>
+                <p className="whitespace-pre-line">{cleanMessageText(msg.text)}</p>
 
                 {msg.keyNumbers && Object.keys(msg.keyNumbers).length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-[#2a2d36]">
+                  <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-[var(--border-on-dark)]">
                     {Object.entries(msg.keyNumbers).map(([k, v]) => (
                       <span
                         key={`${msg.id}-${k}`}
-                        className="px-2 py-0.5 border border-[#2a2d36] bg-[#0e0f14] text-[10px] tabular-nums"
+                        className="px-2 py-0.5 border border-[var(--border-on-dark)] bg-[var(--surface-dark)] text-[10px] tabular-nums"
                       >
-                        <span className="text-[#b6c1c8] mr-1">{formatStatLabel(k)}</span>
-                        <span className="text-[#02d2e3] font-semibold">{formatStatValue(k, v)}</span>
+                        <span className="text-[var(--foreground-on-dark-muted)] mr-1">{formatStatLabel(k)}</span>
+                        <span className="text-[var(--accent)] font-semibold">{formatStatValue(k, v)}</span>
                       </span>
                     ))}
                   </div>
@@ -220,14 +228,14 @@ export function StrategyChatPanel({
         )}
 
         {sending && (
-          <div className="text-[11px] uppercase tracking-[0.12em] text-[#02d2e3] animate-pulse">
+          <div className="text-[11px] uppercase tracking-[0.12em] text-[var(--accent)] animate-pulse">
             RUNNING MONTE CARLO SIMULATION...
           </div>
         )}
       </div>
 
       {/* Input form */}
-      <form onSubmit={handleSubmit} className="flex gap-2">
+      <form onSubmit={handleSubmit} className="flex gap-2 shrink-0">
         <input
           type="text"
           value={input}
@@ -235,12 +243,12 @@ export function StrategyChatPanel({
           disabled={sending}
           placeholder="Ask Race Engineer (e.g. Compare 1-stop vs 2-stop)..."
           aria-label="Ask Race Engineer"
-          className="flex-1 h-9 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs text-white placeholder:text-[rgb(255_255_255/0.4)] focus:border-[#02d2e3] focus:outline-none disabled:opacity-50"
+          className="flex-1 h-9 px-3 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs text-[var(--foreground-on-dark)] placeholder:text-[var(--foreground-on-dark-faint)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-50"
         />
         <button
           type="submit"
           disabled={sending || !input.trim()}
-          className="h-9 px-4 border border-[#02d2e3] bg-[#02d2e3] text-[#090a0b] text-xs font-bold uppercase tracking-[0.12em] cursor-pointer hover:bg-[#38bdf8] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className="h-9 px-4 border border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-hover-text)] text-xs font-bold uppercase tracking-[0.12em] cursor-pointer hover:bg-[var(--accent-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {sending ? '...' : 'SEND'}
         </button>

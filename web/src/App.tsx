@@ -69,12 +69,12 @@ function PitWallShell() {
   const mastheadTone = view === 'home' || view === 'championship' ? 'light' : 'dark'
   const shellSurface =
     view === 'home'
-      ? 'bg-[#f7fafb] text-[#090a0b]'
-      : 'bg-[#090a0b] text-white'
+      ? 'bg-[var(--background)] text-[var(--foreground)]'
+      : 'bg-[var(--surface-black)] text-[var(--foreground-on-dark)]'
 
   return (
     <div
-      className={`min-h-screen font-sans selection:bg-[#02d2e3] selection:text-[#090a0b] antialiased ${shellSurface}`}
+      className={`min-h-screen font-sans selection:bg-[var(--accent)] selection:text-[var(--accent-hover-text)] antialiased ${shellSurface}`}
     >
       <Masthead view={view} onNavigate={navigate} tone={mastheadTone} />
 

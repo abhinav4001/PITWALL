@@ -73,7 +73,7 @@ export function PitWallWorkspace() {
 
   const [sessions, setSessions] = useState<ReplaySession[]>([])
   const [years, setYears] = useState<number[]>([])
-  const [selectedYear, setSelectedYear] = useState<number | 'all'>('all')
+  const [selectedYear, setSelectedYear] = useState<number | null>(null)
   const [activeSessionKey, setActiveSessionKey] = useState<number | null>(null)
 
   const [loadingInit, setLoadingInit] = useState(true)
@@ -196,9 +196,16 @@ export function PitWallWorkspace() {
         setLoadingInit(false)
         return
       }
-      setSessions(catalog.sessions ?? [])
-      setYears(catalog.years ?? [])
-      setActiveSessionKey(catalog.active_session_key ?? null)
+      const loadedSessions = catalog.sessions ?? []
+      const sortedYears = [...(catalog.years ?? Array.from(new Set(loadedSessions.map((s) => s.year))))].sort(
+        (a, b) => b - a,
+      )
+      setSessions(loadedSessions)
+      setYears(sortedYears)
+      const activeKey = catalog.active_session_key ?? null
+      setActiveSessionKey(activeKey)
+      const activeObj = loadedSessions.find((s) => s.session_key === activeKey)
+      setSelectedYear(activeObj?.year ?? sortedYears[0] ?? null)
 
       const [ctrlRes, timingRes, frameRes, outlineRes] = await Promise.all([
         api.replayControl('status'),
@@ -303,8 +310,10 @@ export function PitWallWorkspace() {
   }, [isPlaying, switchingSession, speed])
 
   const filteredSessions = useMemo(() => {
-    if (selectedYear === 'all') return sessions
-    return sessions.filter((s) => s.year === selectedYear)
+    const list = selectedYear === null ? sessions : sessions.filter((s) => s.year === selectedYear)
+    return [...list].sort(
+      (a, b) => (b.date || '').localeCompare(a.date || '') || b.session_key - a.session_key,
+    )
   }, [sessions, selectedYear])
 
   const activeSession = useMemo(
@@ -462,38 +471,46 @@ export function PitWallWorkspace() {
   const flagMeta = FLAG_STYLE[flagState]
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6 animate-fadeIn bg-[#090a0b] text-white">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6 animate-fadeIn bg-[var(--surface-black)] text-[var(--foreground-on-dark)]">
       {/* Top Replay Session Control Bar */}
-      <BracketPanel variant="dark" className="p-5 border border-[#2a2d36] space-y-4">
+      <BracketPanel variant="dark" className="p-5 border border-[var(--border-on-dark)] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.14em] text-[#02d2e3] mb-1">
-              <span className="w-2 h-2 bg-[#02d2e3]" aria-hidden="true" />
+            <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.14em] text-[var(--accent)] mb-1">
+              <span className="w-2 h-2 bg-[var(--accent-badge)]" aria-hidden="true" />
               <span>PIT-WALL REPLAY &amp; STRATEGY WORKSPACE</span>
             </div>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-tight text-white">
+            <h1 className="font-display text-3xl sm:text-4xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
               {activeSession ? `${activeSession.meeting_name} (${activeSession.year})` : 'RACE CONTROL & TIMING'}
-              <span className="text-[#02d2e3]">.</span>
+              <span className="text-[var(--accent)]">.</span>
             </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             {switchingSession && switchingLabel && (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-[#02d2e3]">
-                <span className="h-2 w-2 rounded-full bg-[#02d2e3] animate-pulse" />
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--accent-badge)]">
+                <span className="h-2 w-2 rounded-full bg-[var(--accent-badge)] animate-pulse" />
                 {switchingLabel}
               </span>
             )}
             <select
               aria-label="Filter replay year"
-              value={String(selectedYear)}
+              value={selectedYear ?? ''}
               onChange={(e) => {
-                const v = e.target.value
-                setSelectedYear(v === 'all' ? 'all' : Number(v))
+                const nextYear = Number(e.target.value)
+                setSelectedYear(nextYear)
+                const yearRaces = sessions
+                  .filter((s) => s.year === nextYear)
+                  .sort(
+                    (a, b) =>
+                      (b.date || '').localeCompare(a.date || '') || b.session_key - a.session_key,
+                  )
+                if (yearRaces[0] && yearRaces[0].session_key !== activeSessionKey) {
+                  void handleSelectSession(yearRaces[0].session_key)
+                }
               }}
-              className="h-9 px-2.5 border border-[#2a2d36] bg-[#1b1d24] text-xs font-medium uppercase tracking-[0.08em] text-white focus:border-[#02d2e3] focus:outline-none"
+              className="h-9 px-2.5 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs font-medium uppercase tracking-[0.08em] text-[var(--foreground-on-dark)] focus:border-[var(--accent)] focus:outline-none"
             >
-              <option value="all">ALL YEARS</option>
               {years.map((y) => (
                 <option key={y} value={y}>
                   {y}
@@ -503,14 +520,18 @@ export function PitWallWorkspace() {
 
             <select
               aria-label="Select Grand Prix replay session"
-              value={activeSessionKey ?? ''}
+              value={
+                filteredSessions.some((s) => s.session_key === activeSessionKey)
+                  ? (activeSessionKey ?? '')
+                  : (filteredSessions[0]?.session_key ?? '')
+              }
               onChange={(e) => handleSelectSession(Number(e.target.value))}
               disabled={filteredSessions.length === 0}
-              className="h-9 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs font-medium uppercase tracking-[0.06em] text-white max-w-[300px] focus:border-[#02d2e3] focus:outline-none disabled:opacity-60"
+              className="h-9 px-3 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs font-medium uppercase tracking-[0.06em] text-[var(--foreground-on-dark)] max-w-[300px] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
             >
               {filteredSessions.map((s) => (
                 <option key={s.session_key} value={s.session_key}>
-                  {s.year} · {s.meeting_name} ({s.circuit}){s.cached ? ' ●' : ''}
+                  {s.meeting_name} ({s.circuit}){s.cached ? ' ●' : ' (DOWNLOAD ~30s)'}
                 </option>
               ))}
             </select>
@@ -525,7 +546,7 @@ export function PitWallWorkspace() {
                 <button
                   type="button"
                   onClick={() => handleSelectSession(failedSessionKey, true)}
-                  className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#02d2e3] hover:text-white cursor-pointer"
+                  className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--accent)] hover:text-[var(--foreground-on-dark)] cursor-pointer"
                 >
                   RETRY
                 </button>
@@ -536,7 +557,7 @@ export function PitWallWorkspace() {
                   setError(null)
                   setFailedSessionKey(null)
                 }}
-                className="text-[10px] uppercase tracking-[0.12em] text-amber-300 hover:text-white cursor-pointer"
+                className="text-[10px] uppercase tracking-[0.12em] text-amber-300 hover:text-[var(--foreground-on-dark)] cursor-pointer"
               >
                 DISMISS
               </button>
@@ -545,15 +566,15 @@ export function PitWallWorkspace() {
         )}
 
         {/* Playback Controls + Scrubber */}
-        <div className="pt-3 border-t border-[#2a2d36] flex flex-wrap items-center gap-3">
+        <div className="pt-3 border-t border-[var(--border-on-dark)] flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={handleTogglePlay}
             disabled={switchingSession || timingRows.length === 0}
             className={`h-9 px-4 border text-xs font-semibold uppercase tracking-[0.12em] cursor-pointer transition-colors disabled:opacity-50 ${
               isPlaying
-                ? 'border-[#02d2e3] bg-[#02d2e3] text-[#090a0b]'
-                : 'border-[#02d2e3] bg-[#02d2e3]/15 text-[#02d2e3] hover:bg-[#02d2e3]/25'
+                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-hover-text)]'
+                : 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)] hover:bg-[var(--accent)]/25'
             }`}
           >
             {switchingSession ? 'LOADING...' : isPlaying ? 'PAUSE' : 'PLAY'}
@@ -563,12 +584,12 @@ export function PitWallWorkspace() {
             type="button"
             onClick={handleReset}
             disabled={switchingSession || timingRows.length === 0}
-            className="h-9 px-3 border border-[#2a2d36] bg-[#1b1d24] text-xs font-medium uppercase tracking-[0.1em] text-[#b6c1c8] hover:text-white hover:border-[#02d2e3] cursor-pointer disabled:opacity-50"
+            className="h-9 px-3 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs font-medium uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)] hover:text-[var(--foreground-on-dark)] hover:border-[var(--accent)] cursor-pointer disabled:opacity-50"
           >
             RESET
           </button>
 
-          <div className="inline-flex items-center border border-[#2a2d36] bg-[#1b1d24]">
+          <div className="inline-flex items-center border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)]">
             {SPEED_OPTIONS.map((opt) => (
               <button
                 key={opt}
@@ -577,8 +598,8 @@ export function PitWallWorkspace() {
                 disabled={switchingSession}
                 className={`h-9 px-2.5 text-xs font-medium tabular-nums cursor-pointer transition-colors ${
                   speed === opt
-                    ? 'bg-[#02d2e3] text-[#090a0b] font-bold'
-                    : 'text-[#b6c1c8] hover:text-white'
+                    ? 'bg-[var(--accent)] text-[var(--accent-hover-text)] font-bold'
+                    : 'text-[var(--foreground-on-dark-muted)] hover:text-[var(--foreground-on-dark)]'
                 }`}
               >
                 {opt}x
@@ -597,18 +618,18 @@ export function PitWallWorkspace() {
               value={Math.min(Math.floor(elapsedS), Math.max(1, Math.floor(durationS)))}
               onChange={(e) => handleScrub(Number(e.target.value))}
               disabled={switchingSession || durationS <= 0}
-              className="w-full accent-[#02d2e3] cursor-pointer"
+              className="w-full accent-[var(--accent)] cursor-pointer"
             />
             <span
               ref={clockTextRef}
-              className="text-xs font-medium text-white tabular-nums shrink-0"
+              className="text-xs font-medium text-[var(--foreground-on-dark)] tabular-nums shrink-0"
             >
               {formatClock(elapsedS)} / {formatClock(durationS)}
             </span>
           </div>
 
           <div className="flex items-center gap-2.5 ml-auto">
-            <span className="px-2.5 py-1 border border-[#2a2d36] bg-[#1b1d24] text-xs font-medium uppercase tracking-[0.1em] text-white tabular-nums">
+            <span className="px-2.5 py-1 border border-[var(--border-on-dark)] bg-[var(--surface-dark-raised)] text-xs font-medium uppercase tracking-[0.1em] text-[var(--foreground-on-dark)] tabular-nums">
               LAP {currentLap ?? '—'} / {totalLaps ?? '—'}
             </span>
             <span
@@ -620,18 +641,43 @@ export function PitWallWorkspace() {
         </div>
       </BracketPanel>
 
-      {/* Main Pit-Wall Grid: Live Timing Tower */}
+      {/* Live Tracking Map + Docked AI Race Engineer Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-8">
+          <ReplayTrackMap
+            outline={outline}
+            loadingOutline={loadingOutline}
+            drivers={positionDrivers.length > 0 ? positionDrivers : timingRows}
+            positionsAvailable={positionsAvailable}
+            selectedDriverNum={selectedDriverNum}
+            isPlaying={isPlaying}
+            onSelectDriver={setSelectedDriverNum}
+          />
+        </div>
+        <div className="lg:col-span-4 h-[420px] lg:h-[520px]">
+          <StrategyChatPanel
+            sessionKey={activeSessionKey}
+            driverNumber={selectedDriverNum}
+            driverCode={
+              sortedTiming.find((d) => d.driver_number === selectedDriverNum)?.code
+            }
+            elapsedS={elapsedS}
+          />
+        </div>
+      </div>
+
+      {/* Main Pit-Wall Grid: Live Timing Tower + Strategy Simulator */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <BracketPanel
           variant="dark"
-          className="xl:col-span-5 border border-[#2a2d36] overflow-hidden"
+          className="xl:col-span-5 border border-[var(--border-on-dark)] overflow-hidden"
         >
-          <div className="px-4 py-3 border-b border-[#2a2d36] flex items-center justify-between gap-2">
+          <div className="px-4 py-3 border-b border-[var(--border-on-dark)] flex items-center justify-between gap-2">
             <div>
-              <h2 className="font-display text-xl font-bold uppercase tracking-tight text-white">
+              <h2 className="font-display text-xl font-bold uppercase tracking-tight text-[var(--foreground-on-dark)]">
                 LIVE TIMING TOWER
               </h2>
-              <p className="text-[11px] uppercase tracking-[0.1em] text-[#b6c1c8]">
+              <p className="text-[11px] uppercase tracking-[0.1em] text-[var(--foreground-on-dark-muted)]">
                 CLICK A DRIVER TO INSPECT TELEMETRY &amp; STRATEGY
               </p>
             </div>
@@ -648,7 +694,7 @@ export function PitWallWorkspace() {
           ) : (
             <div data-lenis-prevent className="overflow-auto overscroll-contain max-h-[600px]">
               <table className="w-full text-left border-collapse">
-                <thead className="sticky top-0 bg-[#0e0f14] border-b border-[#2a2d36] text-[10px] font-medium uppercase tracking-[0.14em] text-[#b6c1c8]">
+                <thead className="sticky top-0 bg-[var(--surface-dark)] border-b border-[var(--border-on-dark)] text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--foreground-on-dark-muted)]">
                   <tr>
                     <th className="py-2.5 pl-3 pr-1.5">POS</th>
                     <th className="py-2.5 px-2">DRIVER</th>
@@ -658,7 +704,7 @@ export function PitWallWorkspace() {
                     <th className="py-2.5 pl-1.5 pr-3 text-right">LAST</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#2a2d36] text-xs">
+                <tbody className="divide-y divide-[var(--border-on-dark)] text-xs">
                   {sortedTiming.map((drv) => {
                     const isSelected = drv.driver_number === selectedDriverNum
                     const isFav = matchesFavDriver(favoriteDriver, drv.code, drv.name)
@@ -667,15 +713,15 @@ export function PitWallWorkspace() {
                       <tr
                         key={drv.driver_number}
                         onClick={() => setSelectedDriverNum(drv.driver_number)}
-                        className={`cursor-pointer transition-colors hover:bg-[#1b1d24]/70 ${
+                        className={`cursor-pointer transition-colors hover:bg-[var(--surface-dark-raised)]/70 ${
                           isSelected
-                            ? 'bg-[#02d2e3]/15'
+                            ? 'bg-[var(--accent)]/15'
                             : isFav
-                              ? 'bg-[#02d2e3]/[0.06]'
+                              ? 'bg-[var(--accent)]/[0.06]'
                               : ''
                         }`}
                       >
-                        <td className="py-2 pl-3 pr-1.5 font-display text-sm font-bold text-white tabular-nums">
+                        <td className="py-2 pl-3 pr-1.5 font-display text-sm font-bold text-[var(--foreground-on-dark)] tabular-nums">
                           {drv.position != null ? String(drv.position).padStart(2, '0') : '—'}
                         </td>
                         <td className="py-2 px-2">
@@ -687,18 +733,18 @@ export function PitWallWorkspace() {
                             />
                             <span
                               className={`font-semibold ${
-                                isSelected ? 'text-[#02d2e3]' : 'text-white'
+                                isSelected ? 'text-[var(--accent)]' : 'text-[var(--foreground-on-dark)]'
                               }`}
                             >
                               {drv.code}
                             </span>
                             {isFav && (
-                              <span className="px-1 py-0.5 border border-[#02d2e3]/60 bg-[#02d2e3]/15 text-[9px] font-semibold text-[#02d2e3]">
+                              <span className="px-1 py-0.5 border border-[var(--accent)]/60 bg-[var(--accent)]/15 text-[9px] font-semibold text-[var(--accent)]">
                                 FAV
                               </span>
                             )}
                             {drv.lap != null && (
-                              <span className="text-[10px] text-[#b6c1c8] tabular-nums">
+                              <span className="text-[10px] text-[var(--foreground-on-dark-muted)] tabular-nums">
                                 L{drv.lap}
                               </span>
                             )}
@@ -715,16 +761,16 @@ export function PitWallWorkspace() {
                               )}
                             </span>
                           ) : (
-                            <span className="text-[#b6c1c8]">—</span>
+                            <span className="text-[var(--foreground-on-dark-muted)]">—</span>
                           )}
                         </td>
-                        <td className="py-2 px-1.5 text-right text-[#b6c1c8] tabular-nums">
+                        <td className="py-2 px-1.5 text-right text-[var(--foreground-on-dark-muted)] tabular-nums">
                           {drv.position === 1 ? '—' : formatGap(drv.interval)}
                         </td>
-                        <td className="py-2 px-1.5 text-right text-[#b6c1c8] tabular-nums hidden sm:table-cell">
+                        <td className="py-2 px-1.5 text-right text-[var(--foreground-on-dark-muted)] tabular-nums hidden sm:table-cell">
                           {formatGap(drv.gap_to_leader)}
                         </td>
-                        <td className="py-2 pl-1.5 pr-3 text-right font-medium text-white tabular-nums">
+                        <td className="py-2 pl-1.5 pr-3 text-right font-medium text-[var(--foreground-on-dark)] tabular-nums">
                           {formatLapTime(drv.last_lap_s)}
                         </td>
                       </tr>
@@ -737,15 +783,6 @@ export function PitWallWorkspace() {
         </BracketPanel>
 
         <div className="xl:col-span-7 space-y-6">
-          <ReplayTrackMap
-            outline={outline}
-            loadingOutline={loadingOutline}
-            drivers={positionDrivers.length > 0 ? positionDrivers : timingRows}
-            positionsAvailable={positionsAvailable}
-            selectedDriverNum={selectedDriverNum}
-            isPlaying={isPlaying}
-            onSelectDriver={setSelectedDriverNum}
-          />
           <StrategySimulatorPanel
             driverNumber={selectedDriverNum}
             driverCode={
@@ -753,14 +790,6 @@ export function PitWallWorkspace() {
             }
             elapsedS={elapsedS}
             sessionKey={activeSessionKey}
-          />
-          <StrategyChatPanel
-            sessionKey={activeSessionKey}
-            driverNumber={selectedDriverNum}
-            driverCode={
-              sortedTiming.find((d) => d.driver_number === selectedDriverNum)?.code
-            }
-            elapsedS={elapsedS}
           />
         </div>
       </div>

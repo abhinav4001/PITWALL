@@ -1,0 +1,35 @@
+{
+  "circuit": "Yas Marina Circuit",
+  "year": 2025,
+  "pit_loss_s": 20.55,
+  "fuel_burn_rate_kg_per_lap": 1.5,
+  "fuel_effect_s_per_kg": 0.05,
+  "sc_probability": 0.0,
+  "tyre_cliff_soft": 999.0,
+  "tyre_cliff_medium": 999.0,
+  "tyre_cliff_hard": 999.0,
+  "base_pace_s": 89.166,
+  "degradation": {
+    "MEDIUM": [
+      0.12641,
+      0.0,
+      999.0
+    ],
+    "HARD": [
+      0.0658,
+      0.0,
+      999.0
+    ]
+  },
+  "compound_offset": {
+    "SOFT": 1.832,
+    "HARD": 0.0,
+    "MEDIUM": 0.3265
+  },
+  "compound_offset_agreement": 0.55,
+  "compound_offset_samples": 20,
+  "degradation_max_age": 43,
+  "fit_residual_rms_s": 0.8277,
+  "fit_laps_used": 1075,
+  "source": "fitted from OpenF1 session 9839"
+}

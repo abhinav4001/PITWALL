@@ -1,0 +1,80 @@
+/* ---------------------------------------------------------------------------
+   Red Bull Racing RB18 Livery Theme Layer
+   ---------------------------------------------------------------------------
+   100% reversible via `data-theme="redbull-rb18"` on <html> (web/index.html).
+   Switching back to `theme/ferrari-palette` restores the Ferrari palette.
+
+   RB18 Palette:
+   - Deep Dark Navy: #0A1128 (page backdrop)
+   - RB18 Navy:      #121F45 / #182957 (card & panel surfaces)
+   - Slate Navy:     #223971 (borders, subtle fills, secondary surfaces)
+   - Crimson Red:    #CC1E4A (primary action accent, CTAs, scrubber, brand)
+   - Racing Yellow:  #FFC906 (live status, warnings, focus rings, callouts)
+   - Text:           #F4F7FC (primary), #9FB0D6 (muted labels)
+   --------------------------------------------------------------------------- */
+
+:root[data-theme="redbull-rb18"] {
+  /* Page backdrop & card surfaces (deep dark navy) */
+  --background: #0A1128;
+  --surface-card: #121F45;
+  --surface-muted: #182957;
+  --border-muted: #223971;
+  --foreground: #F4F7FC;
+  --foreground-muted: #9FB0D6;
+  --foreground-soft: #9FB0D6;
+  --foreground-mid: #B8C6E3;
+  --foreground-subtle: #CFD9EE;
+
+  /* Dark Pit-Wall / Telemetry / Comms surfaces */
+  --surface-black: #0A1128;
+  --surface-band: #223971;
+  --surface-dark: #121F45;
+  --surface-dark-raised: #182957;
+  --surface-dark-hover: #223971;
+  --border-on-dark: #223971;
+  --foreground-on-dark: #F4F7FC;
+  --foreground-on-dark-muted: #9FB0D6;
+  --foreground-on-dark-faint: rgb(244 247 252 / 0.45);
+
+  /* Primary & semantic accents */
+  --accent: #CC1E4A;
+  --accent-hover: #E02454;
+  --accent-hover-text: #F4F7FC;
+  --accent-text-on-light: #FF4D79;
+  --accent-muted: rgb(204 30 74 / 0.25);
+
+  /* Role-specific RB18 palette tokens */
+  --accent-cta: #CC1E4A;
+  --accent-cta-text: #F4F7FC;
+  --accent-secondary: #FFC906;
+  --accent-pitwall-bg: #CC1E4A;
+  --accent-pitwall-text: #F4F7FC;
+  --accent-badge: #FFC906;
+  --accent-badge-text: #0A1128;
+  --accent-metric: #FFC906;
+
+  /* Topographic contour & ShinyText tokens */
+  --contour-light: rgba(34, 57, 113, 0.45);
+  --contour-dark: rgba(159, 176, 214, 0.16);
+  --shiny-base: #F4F7FC;
+  --shiny-base-dark: #F4F7FC;
+  --shiny-shine: #FFC906;
+  --shiny-highlight: #FFC906;
+  --shiny-highlight-peak: #FFE066;
+  --shiny-highlight-dark: #FFC906;
+  --shiny-highlight-dark-peak: #FFE066;
+
+  /* Compatibility aliases for inner dark pages */
+  --pw-bg: #0A1128;
+  --pw-surface: #121F45;
+  --pw-surface-2: #182957;
+  --pw-surface-hover: #223971;
+  --pw-border: #223971;
+  --pw-border-strong: rgba(34, 57, 113, 0.85);
+  --pw-text: #F4F7FC;
+  --pw-text-strong: #F4F7FC;
+  --pw-text-muted: #9FB0D6;
+  --pw-text-dim: rgb(159 176 214 / 0.55);
+  --pw-accent: #CC1E4A;
+  --pw-gold: #FFC906;
+}

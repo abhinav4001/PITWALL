@@ -10,10 +10,14 @@ The pit-wall chat must never invent numbers.  Two rules apply:
 
 The fast path renders the engine's output directly, so a chat response is
 available well under a second and never depends on an LLM being reachable.
+
+Optional LLM enhancement: if an LLM is configured, it is used to generate a
+natural-language summary of the simulation results, but NEVER to invent numbers.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -25,6 +29,7 @@ from pitwall.engine.simulator import (
     StrategySpec,
     simulate_strategy,
 )
+from pitwall.llm.client import generate_strategy_insight
 
 logger = logging.getLogger(__name__)
 
@@ -245,47 +250,48 @@ async def answer_question(request: Any, state: Any) -> dict[str, Any]:
 
     is_stop_compare = any(tok in query for tok in ("1-stop", "2-stop", "two-stop"))
     if report is not None and report.available and not is_stop_compare:
-        return _answer_from_report(request, report, query)
+        return await _answer_from_report(request, report, query)
 
     # Fall back to a whole-race projection (or explicit 1-stop vs 2-stop comparison).
-    return _answer_from_race(request, bundle, driver_number, circuit, year, replayer)
+    return await _answer_from_race(request, bundle, driver_number, circuit, year, replayer)
 
 
-def _answer_from_report(
+async def _answer_from_report(
     request: Any, report: PitWallReport, query: str
 ) -> dict[str, Any]:
-    """Answer from the live pit-wall report."""
+    """Answer from the live pit-wall report, optionally enhanced by LLM."""
     tyre = report.tyre
     pace = report.pace
     options = report.options
     best = options[0] if options else None
     window = report.optimal_window
 
+    # Build the base message from simulation data (source of truth)
     if "tyre" in query or "compound" in query:
-        message = (
+        base_message = (
             f"{tyre.compound or 'unknown'} tyres, {tyre.age_laps or 0} laps old, "
             f"{tyre.degradation_s or 0:.2f}s of degradation so far."
         )
         if tyre.projected_cliff_lap is not None:
-            message += f" The fitted cliff is projected on lap {tyre.projected_cliff_lap}."
+            base_message += f" The fitted cliff is projected on lap {tyre.projected_cliff_lap}."
         else:
-            message += " The fitted curve has no cliff inside the race distance."
+            base_message += " The fitted curve has no cliff inside the race distance."
     elif "pace" in query or "faster" in query or "gap" in query:
         delta = pace.pace_delta_s_per_lap
-        message = (
+        base_message = (
             f"Against {pace.rival_code or 'the car ahead'} the pace is "
             f"{delta:+.3f}s per lap"
             if delta is not None
             else "There is no pace comparison available yet."
         )
         if pace.gap_to_rival_s is not None:
-            message += f", and the gap is {pace.gap_to_rival_s:.3f}s."
+            base_message += f", and the gap is {pace.gap_to_rival_s:.3f}s."
     else:
-        message = report.recommendation_reason or (
+        base_message = report.recommendation_reason or (
             f"The best option is {best.label}." if best else "No strategy could be projected."
         )
         if window:
-            message += f" The stop window is laps {window[0]}-{window[1]}."
+            base_message += f" The stop window is laps {window[0]}-{window[1]}."
 
     key_numbers: dict[str, float] = {}
     if best is not None:
@@ -297,20 +303,51 @@ def _answer_from_report(
             "p_beat_rival": best.p_beat_rival if best.p_beat_rival is not None else 0.0,
         }
 
+    # Prepare context for optional LLM enhancement
+    context = {
+        "circuit": report.circuit,
+        "year": report.year,
+        "lap": report.lap,
+        "total_laps": report.total_laps,
+        "tyre": tyre.to_dict(),
+        "pace": pace.to_dict(),
+        "options": [opt.to_dict() for opt in options[:3]],
+        "recommendation": report.recommendation,
+        "recommendation_reason": report.recommendation_reason,
+        "optimal_window": list(window) if window else None,
+    }
+
+    # Try to enhance with LLM (non-blocking, falls back to base message)
+    enhanced_message = base_message
+    try:
+        llm_insight = await generate_strategy_insight(
+            context=json.dumps(context, indent=2),
+            query=query,
+            driver_data={
+                "driver_number": report.driver_number,
+                "tyre": tyre.to_dict(),
+                "pace": pace.to_dict(),
+            },
+        )
+        if llm_insight:
+            enhanced_message = f"{base_message} {llm_insight}"
+    except Exception as exc:  # noqa: BLE001 - LLM is optional enhancement
+        logger.debug("LLM enhancement failed: %s", exc)
+
     return {
         "available": True,
         "source": "simulation",
         "session_key": report.session_key if hasattr(report, "session_key") else None,
         "driver_number": report.driver_number,
         "query": request.query,
-        "message": message,
+        "message": enhanced_message,
         "recommendation": report.recommendation,
         "key_numbers": key_numbers,
         "n_sims": 2000,
     }
 
 
-def _answer_from_race(
+async def _answer_from_race(
     request: Any,
     bundle: Any,
     driver_number: int,
@@ -366,26 +403,42 @@ def _answer_from_race(
     )
 
     if len(spec.stints) == 3:
-        message = (
+        base_message = (
             f"For {circuit} {year}, a {first[0]}/{second[0]}/{third[0]} two-stop strategy "
             f"stopping on laps {pit_lap} and {second_pit_lap} projects a race time of "
             f"{_format_gap(result.expected_total_s)} "
             f"(p10 {_format_gap(result.p10_s)} / p90 {_format_gap(result.p90_s)})."
         )
     else:
-        message = (
+        base_message = (
             f"For {circuit} {year}, a {first[0]}/{second[0]} strategy with the first "
             f"stop on lap {pit_lap} projects a race time of "
             f"{_format_gap(result.expected_total_s)} "
             f"(p10 {_format_gap(result.p10_s)} / p90 {_format_gap(result.p90_s)})."
         )
 
+    # Try to enhance with LLM (non-blocking, falls back to base message)
+    enhanced_message = base_message
+    try:
+        llm_insight = await generate_strategy_insight(
+            context=(
+                f"Circuit: {circuit} {year}, Total laps: {total_laps}, "
+                f"Strategy: {spec.strategy_id}"
+            ),
+            query=query,
+            driver_data={"driver_number": driver_number, "total_laps": total_laps},
+        )
+        if llm_insight:
+            enhanced_message = f"{base_message} {llm_insight}"
+    except Exception as exc:  # noqa: BLE001 - LLM is optional enhancement
+        logger.debug("LLM enhancement failed: %s", exc)
+
     return {
         "available": True,
         "source": "simulation",
         "driver_number": int(driver_number),
         "query": request.query,
-        "message": message,
+        "message": enhanced_message,
         "strategy": {
             "strategy_id": result.strategy_id,
             "stints": [
