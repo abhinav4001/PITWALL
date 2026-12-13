@@ -27,7 +27,10 @@ export function ChequeredDissolve({
     const resolveColors = () => {
       const s = getComputedStyle(document.documentElement)
       const light = s.getPropertyValue('--background').trim() || '#f7fafb'
-      const dark = s.getPropertyValue('--surface-black').trim() || '#090a0b'
+      const dark =
+        s.getPropertyValue('--surface-band').trim() ||
+        s.getPropertyValue('--surface-black').trim() ||
+        '#090a0b'
       const accent = s.getPropertyValue('--accent').trim() || '#02d2e3'
       return {
         fillMain: carry === 'light' ? light : dark,

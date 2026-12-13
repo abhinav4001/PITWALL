@@ -501,7 +501,7 @@ export function NextRaceHome({ onNavigate }: { onNavigate: (view: AppView) => vo
       {/* =================================================================== */}
       {/* SECTION 2: CIRCUIT TELEMETRY & SEASON MAP (Dark)                    */}
       {/* =================================================================== */}
-      <StickySection zIndex={20} className="bg-[var(--surface-black)] text-[var(--foreground-on-dark)]">
+      <StickySection zIndex={20} className="bg-[var(--surface-band,var(--surface-black))] text-[var(--foreground-on-dark)]">
         <ChequeredDissolve carry="light" />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-10">
